@@ -4,6 +4,7 @@ import { getContext, placeOf } from './context.js';
 import { TtlCache, withTimeout } from './http.js';
 import { makeMatcher, primaryFallback } from './match.js';
 import { relay } from './relay.js';
+import { russianQueries } from './spelling.js';
 import { STORES } from './stores/index.js';
 import { comparableGroup, parseAmount, unitPrice } from './units.js';
 
@@ -28,8 +29,29 @@ function enrich(item, store, matcher) {
 async function runStore(store, query, ctx, matcher, ext) {
   const meta = { id: store.id, name: store.name, color: store.color };
   if (store.unavailable) return { ...meta, status: 'unavailable', message: store.unavailable, items: [] };
-  if (store.bridge) return runBridge(store, meta, matcher, ext ?? (await viaRelay(store, query, ctx)));
+  if (store.bridge) return runBridgeStore(store, meta, query, ctx, matcher, ext);
+  const result = await askStore(store, meta, query, ctx, matcher);
+  return inRussian(result, query, (q) => askStore(store, meta, q, ctx, makeMatcher(q)));
+}
 
+// A query in Latin letters ("moloko", "vjkjrj") may be Russian typed in translit or with the
+// keyboard in the English layout. When the store found little of the product itself, it is
+// asked again in Russian letters, and the answer with more of it wins.
+const FEW = 5;
+const exactCount = (result) => result.items.filter((i) => i.primary).length;
+const littleFound = (result) => result.status === 'ok' && exactCount(result) < FEW;
+
+async function inRussian(result, query, ask) {
+  let best = result;
+  for (const q of littleFound(result) ? russianQueries(query) : []) {
+    const again = await ask(q);
+    if (again.status === 'ok' && exactCount(again) > exactCount(best)) best = { ...again, searchedAs: q };
+    if (exactCount(best) >= FEW) break;
+  }
+  return best;
+}
+
+async function askStore(store, meta, query, ctx, matcher) {
   const shop = store.shopLabel?.(ctx) ?? null;
   const place = placeOf(ctx.stores?.[store.id], ctx.location);
   const contextError = ctx.errors?.[store.id];
@@ -64,6 +86,17 @@ async function viaRelay(store, query, ctx) {
   } catch (e) {
     return { error: e.message };
   }
+}
+
+async function runBridgeStore(store, meta, query, ctx, matcher, ext) {
+  if (ext) {
+    // what the extension of the page found: the page asks it again in Russian letters if needed
+    const result = runBridge(store, meta, matcher, ext);
+    const retry = littleFound(result) ? russianQueries(query) : [];
+    return retry.length ? { ...result, retry } : result;
+  }
+  const result = runBridge(store, meta, matcher, await viaRelay(store, query, ctx));
+  return inRussian(result, query, async (q) => runBridge(store, meta, makeMatcher(q), await viaRelay(store, q, ctx)));
 }
 
 function runBridge(store, meta, matcher, ext) {

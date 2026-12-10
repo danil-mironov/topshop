@@ -78,3 +78,89 @@ test('special kinds do not compete with the regular product unless asked for', (
   assert.ok(!makeMatcher('яйца').isSpecialVariety('Яйцо куриное С1 10шт'));
   assert.ok(makeMatcher('творог').isSpecialVariety('Творог детский 5% 100 г'));
 });
+
+test('finds a word written in the other alphabet', () => {
+  const cola = makeMatcher('кола');
+  assert.ok(cola.matches('Напиток Coca-Cola Zero без кофеина газированный, 330мл'));
+  assert.ok(cola.matches('Напиток Cola «Добрый» газированный'));
+  assert.ok(!makeMatcher('молоко').matches('Напиток Nemoloko овсяный классический'));
+  assert.ok(!cola.matches('Напиток газированный Sprite 0,33 л'));
+  assert.ok(makeMatcher('монстр').matches('Энергетический напиток Monster Energy Ultra White'));
+  assert.ok(!makeMatcher('монстр').matches('Виски Moonshine Runners 0,7 л'));
+  assert.ok(makeMatcher('лейс').matches("Чипсы Lay's Сметана и лук"));
+  assert.ok(!makeMatcher('лейс').matches("Напиток кофейный Lotte Let's Be Латте"));
+  assert.ok(makeMatcher('спрайт').matches('Напиток газированный Sprite 0,33 л'));
+  assert.ok(makeMatcher('швепс').matches('Напиток Schweppes Индиан тоник 1 л'));
+  assert.ok(makeMatcher('нескафе').matches('Кофе Nescafe Gold растворимый 190 г'));
+  assert.ok(makeMatcher('cola').matches('Напиток Черноголовка Кола 1л'));
+  assert.ok(!makeMatcher('cola').matches('Колбаса Докторская 400 г'));
+  assert.ok(makeMatcher('moloko').matches('Молоко Простоквашино 2,5%'));
+  assert.ok(makeMatcher('chai').matches('Чай черный Greenfield 100 пак'));
+  // a longer word is a different one, whatever the alphabet
+  assert.ok(!makeMatcher('вода').matches('Absolut Vodka 0,7 л'));
+  assert.ok(!makeMatcher('сыр').matches('Сироп Monin Syrup Карамель 1 л'));
+  assert.ok(!makeMatcher('кола').matches('Зубная паста Colgate 100 мл'));
+});
+
+test('a brand in Latin letters is the product asked for, wherever it is in the name', () => {
+  assert.ok(makeMatcher('кола').isPrimary('Напиток Coca-Cola Zero газированный'));
+  assert.ok(makeMatcher('монстр').isPrimary('Энергетический напиток Monster Energy'));
+  const chips = makeMatcher('чипсы лейс');
+  assert.ok(chips.isPrimary("Чипсы Lay's Сыр 140 г"));
+  assert.ok(!chips.isPrimary("Сухарики Lay's Сыр"));
+  // a Russian word typed in Latin letters is still the kind of product
+  assert.ok(makeMatcher('moloko').isPrimary('Молоко Простоквашино 2,5%'));
+  assert.ok(!makeMatcher('moloko').isPrimary('Молочный коктейль, 0,2 л'));
+});
+
+test('a drink is named after its kind first', () => {
+  const cola = makeMatcher('кола');
+  assert.ok(cola.isPrimary('Напиток Черноголовка Кола 1л'));
+  assert.ok(cola.isPrimary('Газированный напиток Кола Evervess 330мл'));
+  assert.ok(cola.isPrimary('Лимонад Черноголовка Кола сильногазированный'));
+  assert.ok(!cola.isPrimary('Лимонад Колокольчик 0,5 л'));
+  assert.ok(!cola.isPrimary('Напиток со вкусом колы'));
+  assert.ok(!makeMatcher('апельсин').isPrimary('Напиток апельсиновый 1 л'));
+});
+
+test('understands words people say and shops write differently', () => {
+  const soda = makeMatcher('газировка');
+  assert.ok(soda.matches('Напиток Добрый Cola 1.5л'));
+  assert.ok(soda.isPrimary('Напиток Добрый Cola 1.5л'));
+  assert.ok(soda.matches('Напиток сильногазированный безалкогольный "Байкал"'));
+  assert.ok(soda.isPrimary('Лимонад Черноголовка Дюшес 2 л'));
+  assert.ok(soda.isPrimary('Напиток Волчок Персик газированный, 450мл'));
+  assert.ok(!soda.matches('Ароматическая свеча в стакане'));
+  assert.ok(!soda.matches('Вода питьевая негазированная 5 л'));
+  assert.ok(!soda.matches('Напиток кисломолочный Имунеле 100 г'));
+  assert.ok(!makeMatcher('хлеб').matches('Батончик мюсли 25 г'));
+  assert.ok(makeMatcher('жвачка').isPrimary('Жевательная резинка Orbit мята'));
+  assert.ok(!makeMatcher('жвачка').matches('Мармелад жевательный 100 г'));
+  assert.ok(makeMatcher('минералка').isPrimary('Вода минеральная Ессентуки №17 0,5 л'));
+  assert.ok(makeMatcher('курица').isPrimary('Тушка цыпленка-бройлера охлаждённая'));
+  assert.ok(makeMatcher('хлеб').isPrimary('Батон нарезной 400 г'));
+});
+
+test('"без сахара" is also Zero, sweeteners and stevia', () => {
+  const cola = makeMatcher('кола без сахара');
+  assert.ok(cola.matches('Напиток Coca-Cola Zero газированный'));
+  assert.ok(cola.matches('Напиток Добрый Cola без сахара 1л'));
+  assert.ok(cola.isPrimary('Напиток Черноголовка Кола без сахара 2л'));
+  assert.ok(!cola.matches('Напиток Coca-Cola Classic газированный'));
+  const chocolate = makeMatcher('шоколад без сахара');
+  assert.ok(chocolate.matches('Шоколад горький на стевии 90 г'));
+  assert.ok(chocolate.matches('Шоколад молочный с подсластителем'));
+  assert.ok(chocolate.matches('Шоколад без добавления сахара'));
+  assert.ok(chocolate.matches('Шоколад горький без глютена и сахара'));
+  assert.ok(makeMatcher('йогурт без сахара').matches('Йогурт питьевой с черникой без доб. сахара 2,5%'));
+  assert.ok(!chocolate.matches('Шоколад без ГМО с сахаром'));
+  assert.ok(chocolate.isPrimary('Шоколад горький на стевии 90 г'));
+  assert.ok(!chocolate.matches('Шоколад молочный 90 г'));
+  assert.ok(makeMatcher('кола зеро').matches('Напиток Кола без сахара 1 л'));
+  // not every "без" or "зер…" is about sugar
+  assert.ok(!makeMatcher('без сахара').matches('Безе сахарное 100 г'));
+  assert.ok(makeMatcher('хлеб зерновой').matches('Хлеб зерновой 300 г'));
+  assert.ok(!makeMatcher('молоко без лактозы').isSpecialVariety('Молоко безлактозное 1,5%'));
+  assert.ok(makeMatcher('молоко').isSpecialVariety('Молоко 1,8% Parmalat Comfort Lactose Free'));
+  assert.ok(!makeMatcher('молоко без лактозы').isSpecialVariety('Молоко 1,8% Parmalat Comfort Lactose Free'));
+});

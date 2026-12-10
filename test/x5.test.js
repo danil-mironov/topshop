@@ -84,3 +84,18 @@ test('a chain behind the extension is searched with what the page hands over', a
   const cityFirst = await searchStore('perekrestok', 'молоко', { store: { sap: 'B424', address: 'Москва г, Примерное ш, Дом 6' }, products: [] });
   assert.equal(cityFirst.store.shop, 'цены доставки из магазина: Примерное ш, Дом 6');
 });
+
+test('a query in Latin letters that finds little is asked again in Russian ones', async () => {
+  const store = { sap: '3CEX', address: 'г. Москва, ул. Примерная, д. 1' };
+  const milks = Array.from({ length: 5 }, (_, k) => ({ ...milk, plu: 4358516 + k }));
+  // the store understood "moloko": its products count without asking again
+  const understood = await searchStore('pyaterochka', 'moloko', { store, products: milks });
+  assert.equal(understood.items.length, 5);
+  assert.equal(understood.store.retry, undefined);
+  // it found little: the page asks the extension again with «молоко»
+  assert.deepEqual((await searchStore('pyaterochka', 'moloko', { store, products: [milk] })).store.retry, ['молоко']);
+  const notUnderstood = await searchStore('pyaterochka', 'vjkjrj', { store, products: [cheeseByWeight] });
+  assert.equal(notUnderstood.items.length, 0);
+  assert.deepEqual(notUnderstood.store.retry, ['молоко']);
+  assert.equal((await searchStore('pyaterochka', 'молоко', { store, products: [cheeseByWeight] })).store.retry, undefined);
+});

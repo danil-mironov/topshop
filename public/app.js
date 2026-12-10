@@ -347,8 +347,11 @@ function renderResults() {
     ? `только ${esc(chainName(state.only))} · <button type="button" class="link-btn" data-show-all>все магазины</button>`
     : '';
   const waiting = [...state.pending].map(chainName);
+  // stores that did not understand a query in Latin letters were asked in Russian ones
+  const asRussian = [...new Set(state.data.stores.map((s) => s.searchedAs).filter(Boolean))];
   $('#countText').textContent =
     `${items.length} из ${total} ${plural(total, 'товара', 'товаров', 'товаров')} · ${(state.data.tookMs / 1000).toFixed(1)} с` +
+    (asRussian.length ? ` · также искал «${asRussian.join('», «')}»` : '') +
     (waiting.length ? ` · ещё ищу: ${waiting.join(', ')}` : '');
 
   if (!items.length) {
@@ -507,6 +510,13 @@ async function searchChains(seq, q, chains) {
             : await api(`/api/search/store?store=${encodeURIComponent(c.id)}&q=${encodeURIComponent(q)}`);
         // the extension here said hello while the app was looking for one on the computer
         if (c.bridge && state.extension && result.store?.status === 'bridge' && seq === searchSeq) result = await searchViaExtension(c, q);
+        // little for a query in Latin letters: the server suggests asking again in Russian letters
+        const exact = (r) => r.items?.filter((i) => i.primary).length ?? 0;
+        for (const alt of (c.bridge && state.extension && result.store?.retry) || []) {
+          if (seq !== searchSeq || exact(result) >= 5) break;
+          const again = await searchViaExtension(c, alt);
+          if (again.store?.status === 'ok' && exact(again) > exact(result)) result = { ...again, store: { ...again.store, searchedAs: alt } };
+        }
       } catch (e) {
         failed++;
         lastError = e;
