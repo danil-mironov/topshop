@@ -49,10 +49,11 @@ const state = {
   lastQuery: '',
   extension: null, // { version } once the TopShop extension for Chrome says hello
   extensionInfo: null, // { version, dir } of the extension folder that comes with the app
-  sort: localStorage.getItem('sort') || 'unit',
+  sort: localStorage.getItem('sortBy') || 'price', // the price of a pack first; per kg / l is the second choice
+  maxKm: Number(localStorage.getItem('maxKm')) || null, // only shops this close to home
   onlyPrimary: localStorage.getItem('onlyPrimary') !== '0',
   onlyStock: localStorage.getItem('onlyStock') !== '0',
-  hidden: new Set(JSON.parse(localStorage.getItem('hiddenStores') || '[]')),
+  only: null, // the store picked on its card: the list shows only its products
 };
 
 async function api(path, options = {}) {
@@ -74,7 +75,8 @@ function dominantGroup(items) {
 }
 
 function sortItems(items, how = state.sort) {
-  if (how === 'price') return [...items].sort((a, b) => a.price - b.price);
+  // special kinds (baby milk, quail eggs) after the usual ones, as in the per-kg sort
+  if (how === 'price') return [...items].sort((a, b) => Boolean(a.variety) - Boolean(b.variety) || a.price - b.price);
   const g = dominantGroup(items);
   const comparable = (i) => (i.unitPrice && group(i.unitPrice.base) === g ? 0 : 1);
   return [...items].sort((a, b) => {
@@ -92,9 +94,18 @@ function primaryTest() {
   return (i) => !any || i.primary;
 }
 
-function filteredItems({ ignoreHidden = false } = {}) {
+// How far from home you can buy the product, in km: the shop its prices come from, or for
+// Fix Price the nearest shop that has it. null: delivery, or prices for the whole city.
+function distanceOf(i) {
+  if (i.stock) return i.stock.none ? Infinity : i.stock.distanceKm;
+  const km = state.data?.stores.find((s) => s.id === i.storeId)?.place?.distanceKm;
+  return Number.isFinite(km) ? km : null;
+}
+
+function filteredItems({ ignoreHidden = false, ignoreDistance = false } = {}) {
   let items = state.data?.items ?? [];
-  if (!ignoreHidden) items = items.filter((i) => !state.hidden.has(i.storeId));
+  if (!ignoreHidden && state.only) items = items.filter((i) => i.storeId === state.only);
+  if (!ignoreDistance && state.maxKm) items = items.filter((i) => (distanceOf(i) ?? 0) <= state.maxKm);
   if (state.onlyPrimary) items = items.filter(primaryTest());
   if (state.onlyStock) items = items.filter((i) => i.inStock !== false);
   return items;
@@ -159,7 +170,9 @@ function stockLine(i) {
 function whereLine(i) {
   if (i.stock) return stockLine(i);
   const place = state.data?.stores.find((s) => s.id === i.storeId)?.place;
-  return place ? `<div class="item__stock">В магазине ${mapLink(place, `📍 ${esc(place.address ?? 'на карте')}`)}</div>` : '';
+  if (!place) return '';
+  const km = Number.isFinite(place.distanceKm) ? ` <span class="muted">· ${distanceText(place.distanceKm)}</span>` : '';
+  return `<div class="item__stock">В магазине ${mapLink(place, `📍 ${esc(place.address ?? 'на карте')}`)}${km}</div>`;
 }
 
 // Chains without a card: those that need the extension, and those whose prices we cannot get.
@@ -194,13 +207,16 @@ function renderStores() {
   const bestPerStore = {};
   for (const c of chains) {
     const own = visible.filter((i) => i.storeId === c.id);
-    if (own.length) bestPerStore[c.id] = sortItems(comparablePool(own), 'unit')[0];
+    if (own.length) bestPerStore[c.id] = sortItems(comparablePool(own), state.sort)[0];
   }
 
-  // which store has the cheapest comparable product overall
-  const winner = Object.values(bestPerStore)
-    .filter((i) => i.unitPrice && group(i.unitPrice.base) === g)
-    .sort((a, b) => a.unitPrice.value - b.unitPrice.value)[0]?.storeId;
+  // which store has the cheapest product overall: by the pack, or per kg / l, as the list is sorted
+  const bests = Object.values(bestPerStore);
+  const winner = (
+    state.sort === 'price'
+      ? bests.sort((a, b) => a.price - b.price)
+      : bests.filter((i) => i.unitPrice && group(i.unitPrice.base) === g).sort((a, b) => a.unitPrice.value - b.unitPrice.value)
+  )[0]?.storeId;
 
   renderChainNotes(chains);
 
@@ -210,7 +226,11 @@ function renderStores() {
       const r = byId[c.id];
       const shop = r?.shop ?? c.shop;
       const place = r?.place ?? c.place;
-      const off = state.hidden.has(c.id);
+      const solo = state.only === c.id;
+      const km = place?.distanceKm;
+      const far = Boolean(state.maxKm) && Number.isFinite(km) && km > state.maxKm;
+      const off = (Boolean(state.only) && !solo) || far;
+      const distance = Number.isFinite(km) ? distanceText(km) : c.delivery ? 'доставка' : '';
       let line = shop ? '' : '&nbsp;';
       let cls = '';
       let found = '';
@@ -218,7 +238,8 @@ function renderStores() {
       else if (r?.status === 'error') {
         cls = 'store--error';
         line = `ошибка: ${esc(r.message)}`;
-      } else if (r?.status === 'ok') {
+      } else if (far) line = `дальше ${state.maxKm} км от дома`;
+      else if (r?.status === 'ok') {
         // the package price of this store's best buy; price per kg/l next to it for comparison
         const best = bestPerStore[c.id];
         const n = visible.filter((i) => i.storeId === c.id).length;
@@ -228,12 +249,12 @@ function renderStores() {
           : 'ничего не нашлось';
       }
       const isWinner = !state.pending.size && winner === c.id && !off;
-      // the whole card toggles the store's products (the button stretches over it); the address opens the map
-      return `<div class="store ${cls} ${off ? 'store--off' : ''} ${isWinner ? 'store--winner' : ''}">
+      // the whole card picks the store (the button stretches over it); the address opens the map
+      return `<div class="store ${cls} ${off ? 'store--off' : ''} ${solo ? 'store--solo' : ''} ${isWinner ? 'store--winner' : ''}">
         ${isWinner ? '<span class="store__badge">дешевле всех</span>' : ''}
         <div class="store__name"><span class="store__dot" style="background:${esc(c.color)}"></span><button type="button"
-          class="store__toggle" data-store="${esc(c.id)}" aria-pressed="${!off}"
-          title="${off ? 'Показать товары этого магазина' : 'Скрыть товары этого магазина'}">${esc(c.name)}</button></div>
+          class="store__toggle" data-store="${esc(c.id)}" aria-pressed="${solo}"
+          title="${solo ? 'Показать все магазины' : 'Показать товары только этого магазина'}">${esc(c.name)}</button>${distance ? `<span class="store__dist">${distance}</span>` : ''}</div>
         <div class="store__line">${line}</div>
         <div class="store__shop" title="${esc(shop ?? '')}">${esc(found)}${place ? mapLink(place, esc(shop ?? place.address ?? 'на карте')) : esc(shop ?? '')}</div>
       </div>`;
@@ -241,36 +262,44 @@ function renderStores() {
     .join('');
 }
 
+// The top pick follows the sort: the cheapest pack, or the lowest price per kg / l.
+// The other one goes into the line under it.
 function renderBest(items) {
   const box = $('#best');
   const pool = comparablePool(items);
+  const byPrice = sortItems(pool, 'price')[0];
   const byUnit = sortItems(pool, 'unit').find((i) => i.unitPrice);
-  if (!byUnit) {
+  const [top, other] = state.sort === 'price' ? [byPrice, byUnit] : [byUnit, byPrice];
+  if (!top) {
     box.hidden = true;
     return null;
   }
-  const byPrice = sortItems(pool, 'price')[0];
-  const link = safeUrl(byUnit.url);
+  const link = safeUrl(top.url);
+  const label = state.sort === 'price' ? 'Дешевле всего · за упаковку' : `Выгоднее всего · по цене за ${UNIT_WORD[top.unitPrice.base]}`;
+  let extra = '';
+  if (other && other.id !== top.id) {
+    extra =
+      state.sort === 'price'
+        ? `Выгоднее всего за ${UNIT_WORD[other.unitPrice.base]}: <b>${unitText(other.unitPrice)}</b> —
+            ${esc(other.name)} (${esc(other.storeName)}, ${rub(other.price)})`
+        : `Самая низкая цена за упаковку: <b>${rub(other.price)}</b> —
+            ${esc(other.name)} (${esc(other.storeName)}${other.unitPrice ? `, ${unitText(other.unitPrice)}` : ''})`;
+  }
   box.hidden = false;
   box.innerHTML = `
-    ${thumb(byUnit)}
+    ${thumb(top)}
     <div>
-      <div class="best__label">Выгоднее всего · по цене за ${UNIT_WORD[byUnit.unitPrice.base]}</div>
-      <div class="best__name">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(byUnit.name)}</a>` : esc(byUnit.name)}</div>
-      <div class="item__meta">${itemTags(byUnit)}</div>
-      ${whereLine(byUnit)}
+      <div class="best__label">${label}</div>
+      <div class="best__name">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(top.name)}</a>` : esc(top.name)}</div>
+      <div class="item__meta">${itemTags(top)}</div>
+      ${whereLine(top)}
     </div>
     <div class="best__price">
-      <b>${rub(byUnit.price)}</b>
-      <span class="muted">${byUnit.oldPrice ? `<s>${rub(byUnit.oldPrice)}</s> · ` : ''}${unitText(byUnit.unitPrice)}</span>
+      <b>${rub(top.price)}</b>
+      <span class="muted">${top.oldPrice ? `<s>${rub(top.oldPrice)}</s>${top.unitPrice ? ' · ' : ''}` : ''}${unitText(top.unitPrice)}</span>
     </div>
-    ${
-      byPrice && byPrice.id !== byUnit.id
-        ? `<div class="best__extra muted">Самая низкая цена за упаковку: <b>${rub(byPrice.price)}</b> —
-            ${esc(byPrice.name)} (${esc(byPrice.storeName)}${byPrice.unitPrice ? `, ${unitText(byPrice.unitPrice)}` : ''})</div>`
-        : ''
-    }`;
-  return byUnit;
+    ${extra ? `<div class="best__extra muted">${extra}</div>` : ''}`;
+  return top;
 }
 
 function renderResults() {
@@ -301,19 +330,32 @@ function renderResults() {
   const best = renderBest(items);
   controls.hidden = false;
   $('#sort').value = state.sort;
+  $('#maxKm').value = state.maxKm ? String(state.maxKm) : '';
   $('#onlyPrimary').checked = state.onlyPrimary;
   $('#onlyStock').checked = state.onlyStock;
 
-  const total = state.data.items.filter((i) => !state.hidden.has(i.storeId)).length;
+  const inStore = (i) => !state.only || i.storeId === state.only;
+  const total = state.data.items.filter(inStore).length;
+  $('#storeFilter').hidden = !state.only;
+  $('#storeFilter').innerHTML = state.only
+    ? `только ${esc(chainName(state.only))} · <button type="button" class="link-btn" data-show-all>все магазины</button>`
+    : '';
   const waiting = [...state.pending].map(chainName);
   $('#countText').textContent =
     `${items.length} из ${total} ${plural(total, 'товара', 'товаров', 'товаров')} · ${(state.data.tookMs / 1000).toFixed(1)} с` +
     (waiting.length ? ` · ещё ищу: ${waiting.join(', ')}` : '');
 
   if (!items.length) {
+    const farther = state.maxKm ? filteredItems({ ignoreDistance: true }).length : 0;
     const hiddenBySimilar = state.onlyPrimary && total > 0;
     box.innerHTML = `<div class="empty"><b>Ничего не нашлось</b><br>
-      ${hiddenBySimilar ? `Есть ${total} похожих — <button type="button" class="link-btn" data-show-similar>показать</button>` : 'Попробуйте написать иначе, например без марки или процента жирности.'}</div>`;
+      ${
+        farther
+          ? `Ближе ${state.maxKm} км от дома нет, дальше есть ${farther} — <button type="button" class="link-btn" data-any-distance>показать</button>`
+          : hiddenBySimilar
+            ? `Есть ${total} похожих — <button type="button" class="link-btn" data-show-similar>показать</button>`
+            : 'Попробуйте написать иначе, например без марки или процента жирности.'
+      }</div>`;
     return;
   }
 
@@ -332,7 +374,7 @@ function renderResults() {
   });
 
   const isPrimary = primaryTest();
-  const similar = state.data.items.filter((i) => !state.hidden.has(i.storeId) && !isPrimary(i)).length;
+  const similar = state.data.items.filter((i) => inStore(i) && !isPrimary(i)).length;
   if (state.onlyPrimary && similar) {
     rows.push(`<p class="hint">Скрыто похожих товаров: ${similar} (например, «молочный коктейль» при поиске «молоко»).
       <button type="button" class="link-btn" data-show-similar>Показать</button></p>`);
@@ -426,6 +468,7 @@ function runSearch(q) {
   q = q.trim().replace(/\s+/g, ' ');
   if (!q) return;
   const seq = ++searchSeq;
+  if (q !== state.lastQuery) state.only = null; // a new product: every store again
   state.lastQuery = q;
   state.error = null;
   state.data = { query: q, stores: [], items: [], tookMs: 0, started: performance.now() };
@@ -496,7 +539,8 @@ function renderSettingsInfo() {
           ? 'магазин по вашему адресу подбирает расширение'
           : 'нужно расширение для Chrome (ниже)'
         : (c.shop ?? '');
-      return `<div><b>${esc(c.name)}</b> — <span class="muted">${esc(shop)}</span>${c.place ? ` · ${mapLink(c.place, 'на карте')}` : ''}</div>`;
+      const km = Number.isFinite(c.place?.distanceKm) ? `${distanceText(c.place.distanceKm)}, ` : '';
+      return `<div><b>${esc(c.name)}</b> — <span class="muted">${esc(shop)}</span>${c.place ? ` · ${km}${mapLink(c.place, 'на карте')}` : ''}</div>`;
     })
     .join('');
 }
@@ -683,18 +727,31 @@ document.addEventListener('click', (e) => {
     localStorage.setItem('onlyPrimary', '0');
     return render();
   }
+  // a store's card leaves only its products in the list; the same card again brings back every store
   const store = e.target.closest('[data-store]');
   if (store) {
-    const id = store.dataset.store;
-    state.hidden.has(id) ? state.hidden.delete(id) : state.hidden.add(id);
-    localStorage.setItem('hiddenStores', JSON.stringify([...state.hidden]));
-    render();
+    state.only = state.only === store.dataset.store ? null : store.dataset.store;
+    return render();
+  }
+  if (e.target.closest('[data-show-all]')) {
+    state.only = null;
+    return render();
+  }
+  if (e.target.closest('[data-any-distance]')) {
+    state.maxKm = null;
+    localStorage.removeItem('maxKm');
+    return render();
   }
 });
 
 $('#sort').addEventListener('change', (e) => {
   state.sort = e.target.value;
-  localStorage.setItem('sort', state.sort);
+  localStorage.setItem('sortBy', state.sort);
+  render();
+});
+$('#maxKm').addEventListener('change', (e) => {
+  state.maxKm = Number(e.target.value) || null;
+  state.maxKm ? localStorage.setItem('maxKm', String(state.maxKm)) : localStorage.removeItem('maxKm');
   render();
 });
 $('#onlyPrimary').addEventListener('change', (e) => {
@@ -708,6 +765,8 @@ $('#onlyStock').addEventListener('change', (e) => {
   render();
 });
 
+localStorage.removeItem('hiddenStores'); // the old "hide this store" setting, replaced by state.only
+localStorage.removeItem('sort'); // the old sort setting: per kg / l was the default then
 renderRecent();
 render();
 loadSettings()

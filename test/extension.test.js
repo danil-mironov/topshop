@@ -47,7 +47,9 @@ function loadBackground(sites) {
     calls.push({ url: String(url), inTab });
     return sites(String(url), { inTab });
   };
-  vm.runInNewContext(SOURCE, { chrome, fetch, URL, URLSearchParams, setTimeout, clearTimeout });
+  // short waits (between tries) pass at once; the long guard timers stay real
+  const quickTimeout = (fn, ms) => setTimeout(fn, ms >= 10000 ? ms : 0);
+  vm.runInNewContext(SOURCE, { chrome, fetch, URL, URLSearchParams, setTimeout: quickTimeout, clearTimeout });
   // Chrome passes messages as JSON, which also gives them this realm's Object prototype
   const ask = (msg, sender = FROM_APP) =>
     new Promise((resolve) => onMessage(msg, sender, (res) => resolve(JSON.parse(JSON.stringify(res)))));
@@ -116,10 +118,18 @@ test('when the site wants its bot check, asks again from a tab of the site', asy
   assert.deepEqual(calls.map((c) => c.inTab), [false, true, false, true]);
 });
 
-test('a check it cannot pass in the tab either is reported, not retried', async () => {
+test("a freshly opened tab gets a few seconds to pass the site's own check", async () => {
+  let tabTries = 0;
+  const { ask } = loadBackground((url, { inTab }) => (inTab && ++tabTries > 2 ? fiveka(url) : botCheck()));
+  const res = await ask({ op: 'search', chain: 'pyaterochka', q: 'молоко', lat: 55.75, lon: 37.62 });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.data.products.length, 1);
+});
+
+test('a check the browser does not pass by itself is reported after a few tries', async () => {
   const { ask, calls } = loadBackground(() => botCheck());
   const res = await ask({ op: 'search', chain: 'pyaterochka', q: 'молоко', lat: 55.75, lon: 37.62 });
   assert.equal(res.ok, false);
   assert.match(res.error, /^5ka\.ru просит пройти проверку/);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 1 + 4); // straight, then 4 times from the tab
 });

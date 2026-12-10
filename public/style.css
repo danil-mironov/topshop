@@ -93,10 +93,14 @@ select { height: 34px; padding: 0 8px; margin-left: 6px; }
 .store:hover { border-color: #c9ced6; }
 .store__name { display: flex; align-items: center; gap: 8px; font-weight: 650; }
 .store__dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.store__dist { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 .store__line { margin-top: 4px; font-size: 13px; }
 .store__shop { margin-top: 2px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .store__price { font-weight: 650; }
 .store--off { opacity: 0.45; }
+.store--solo { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.store-filter { font-size: 14px; }
+.store-filter .link-btn { padding: 0; font-size: 14px; }
 .store--error .store__line { color: var(--bad); }
 .chain-notes { margin: 8px 2px 0; font-size: 13px; color: var(--muted); }
 .chain-notes p { margin: 0 0 4px; }
@@ -230,7 +234,7 @@ select { height: 34px; padding: 0 8px; margin-left: 6px; }
   .best__price b { display: inline; }
 
   .controls { gap: 10px 16px; }
-  .controls > label:first-child { display: flex; align-items: center; width: 100%; }
+  .controls > .controls__select { display: flex; align-items: center; gap: 8px; width: 100%; }
   .controls select { flex: 1; height: 40px; font-size: 16px; }
   .check input { width: 18px; height: 18px; }
   .controls #countText { margin-left: 0; width: 100%; }

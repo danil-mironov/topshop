@@ -61,8 +61,9 @@ function publicSettings(ctx) {
       color: s.color,
       unavailable: s.unavailable ?? null,
       bridge: s.bridge ?? null,
+      delivery: Boolean(s.delivery),
       shop: s.shopLabel?.(ctx) ?? null,
-      place: placeOf(ctx.stores[s.id]),
+      place: placeOf(ctx.stores[s.id], ctx.location),
     })),
   };
 }

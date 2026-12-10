@@ -81,4 +81,6 @@ test('a chain behind the extension is searched with what the page hands over', a
   assert.equal(failed.store.status, 'error');
   assert.equal(failed.store.message, 'просит пройти проверку');
   assert.equal((await searchStore('perekrestok', 'молоко', { none: true, store: null, products: [] })).store.message, 'не доставляет по вашему адресу');
+  const cityFirst = await searchStore('perekrestok', 'молоко', { store: { sap: 'B424', address: 'Москва г, Примерное ш, Дом 6' }, products: [] });
+  assert.equal(cityFirst.store.shop, 'цены доставки из магазина: Примерное ш, Дом 6');
 });

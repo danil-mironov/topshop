@@ -133,8 +133,7 @@ export async function search(query, ctx) {
 export const shopLabel = (ctx) => {
   const s = ctx.stores.winelab;
   if (!s?.code) return 'цены сайта (магазин не выбран)';
-  const far = s.distanceKm > 5 ? `, в ${Math.round(s.distanceKm)} км от вас` : '';
-  return `магазин на ${s.address}${far}`;
+  return `магазин на ${s.address}`;
 };
 
 export const cacheKey = (ctx) => ctx.stores.winelab?.code ?? '';

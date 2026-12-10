@@ -9,6 +9,7 @@ import { http, HttpError, TtlCache } from '../http.js';
 export const id = 'lavka';
 export const name = 'Яндекс Лавка';
 export const color = '#0a8f80';
+export const delivery = true; // prices of the delivery zone: no shop to walk into
 
 const SITE = 'https://lavka.yandex.ru';
 const SESSION_TTL_MS = 30 * 60 * 1000;

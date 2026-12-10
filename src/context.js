@@ -2,7 +2,7 @@
 // Fix Price city, …). Every store module may export resolve(location, current) and
 // isStale(current, location); the answers are saved to settings as ctx.stores[id].
 
-import { reverseGeocode } from './geo.js';
+import { distanceKm, reverseGeocode } from './geo.js';
 import { getSettings, saveSettings } from './settings.js';
 import * as magnit from './stores/magnit.js';
 import { STORES } from './stores/index.js';
@@ -40,10 +40,13 @@ export async function getContext() {
 }
 
 // The physical store a chain's prices come from, for a map link: { address, lat, lon } or null.
-export function placeOf(storeCtx) {
-  // a shop you can walk into: delivery-only chains (Лавка) have a zone, not an address
+// A shop you can walk into, and how far it is from home (in a straight line).
+// Delivery-only chains (Лавка) have a zone, not an address.
+export function placeOf(storeCtx, location) {
   if (!storeCtx?.address || !Number.isFinite(storeCtx.lat) || !Number.isFinite(storeCtx.lon)) return null;
-  return { address: storeCtx.address ?? null, lat: storeCtx.lat, lon: storeCtx.lon };
+  const place = { address: storeCtx.address, lat: storeCtx.lat, lon: storeCtx.lon, distanceKm: null };
+  if (Number.isFinite(location?.lat) && Number.isFinite(location?.lon)) place.distanceKm = +distanceKm(location, place).toFixed(2);
+  return place;
 }
 
 export async function setLocation({ lat, lon, label, city }) {

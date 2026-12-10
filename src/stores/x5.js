@@ -78,10 +78,12 @@ function makeChain({ id, name, color, site }) {
     name,
     color,
     bridge: 'x5',
+    delivery: true, // the prices are those of delivery from the store
     parse: (products) => parseProducts(products, { chain: id, site }),
     shopLabelFor(store) {
       const s = storeInfo(store);
-      return s?.address ? `цены доставки из магазина: ${s.address.replace(/^г\.?\s*[^,]+,\s*/i, '')}` : 'цены доставки по вашему адресу';
+      // without the city: "г Москва, ул …" and "Москва г, ул …" both come
+      return s?.address ? `цены доставки из магазина: ${s.address.replace(/^(г\.?\s+[^,]+|[^,]+\s+г\.?),\s*/i, '')}` : 'цены доставки по вашему адресу';
     },
     // no coordinates here: the map looks the store up by its address
     placeFor(store) {

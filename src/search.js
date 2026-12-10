@@ -30,7 +30,7 @@ async function runStore(store, query, ctx, matcher, ext) {
   if (store.bridge) return runBridge(store, meta, matcher, ext);
 
   const shop = store.shopLabel?.(ctx) ?? null;
-  const place = placeOf(ctx.stores?.[store.id]);
+  const place = placeOf(ctx.stores?.[store.id], ctx.location);
   const contextError = ctx.errors?.[store.id];
   try {
     const key = `${store.id}|${store.cacheKey?.(ctx) ?? ''}|${query.toLowerCase()}`;

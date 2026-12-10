@@ -137,8 +137,7 @@ export async function search(query, ctx) {
 export const shopLabel = (ctx) => {
   const s = ctx.stores.globus;
   if (!s?.storeId) return null;
-  const km = s.distanceKm >= 1 ? ` (${String(Math.round(s.distanceKm * 10) / 10).replace('.', ',')} км)` : '';
-  return `${s.name}, ${s.address}${km}`;
+  return `${s.name}, ${s.address}`;
 };
 
 export const cacheKey = (ctx) => String(ctx.stores.globus?.storeId ?? '');

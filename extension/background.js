@@ -13,6 +13,12 @@ const APP_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):3030$/;
 const PRODUCT_FIELDS = ['plu', 'name', 'prices', 'package_quantity', 'uom', 'is_available', 'price_unit_label'];
 const STORE_TTL_MS = 6 * 60 * 60 * 1000;
 const CLOSE_OUR_TAB_AFTER_MIN = 10;
+// A site tab that has just opened may still be running the site's own check
+// (the browser does it by itself in a few seconds): ask again a few times.
+const TAB_ATTEMPTS = 4;
+const TAB_RETRY_MS = 2500;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   handle(msg, sender).then(
@@ -71,7 +77,10 @@ async function storeFor(chainId, lat, lon) {
 // Nothing here solves or skips a check: if the site wants one, you pass it yourself.
 async function getJson(chainId, url) {
   let answer = await fetchText(url).catch(() => null);
-  if (!settled(answer)) answer = await fetchInSiteTab(chainId, url);
+  for (let attempt = 0; !settled(answer) && attempt < TAB_ATTEMPTS; attempt++) {
+    if (attempt > 0) await sleep(TAB_RETRY_MS);
+    answer = await fetchInSiteTab(chainId, url).catch(() => null); // the tab may be reloading
+  }
   if (settled(answer) && answer.status === 200) return JSON.parse(answer.text);
   if (settled(answer)) throw Object.assign(new Error('сайт отклонил запрос'), { status: answer.status });
   const host = new URL(CHAINS[chainId].site).host;

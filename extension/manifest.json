@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TopShop: Пятёрочка и Перекрёсток",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Ищет цены в Пятёрочке и Перекрёстке из вашего Chrome для приложения TopShop, запущенного на этом компьютере.",
   "permissions": ["scripting", "storage", "alarms"],
   "host_permissions": [

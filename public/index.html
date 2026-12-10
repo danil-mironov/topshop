@@ -40,14 +40,24 @@
     <section id="best" class="best" hidden></section>
 
     <div id="controls" class="controls" hidden>
-      <label>Сортировка
+      <label class="controls__select">Сортировка
         <select id="sort">
-          <option value="unit">цена за кг / л / шт</option>
           <option value="price">цена за упаковку</option>
+          <option value="unit">цена за кг / л / шт</option>
+        </select>
+      </label>
+      <label class="controls__select">Расстояние
+        <select id="maxKm">
+          <option value="">любое</option>
+          <option value="1">до 1 км</option>
+          <option value="2">до 2 км</option>
+          <option value="5">до 5 км</option>
+          <option value="10">до 10 км</option>
         </select>
       </label>
       <label class="check"><input type="checkbox" id="onlyPrimary"> только точные совпадения</label>
       <label class="check"><input type="checkbox" id="onlyStock"> только в наличии</label>
+      <span id="storeFilter" class="store-filter" hidden></span>
       <span id="countText" class="muted"></span>
     </div>
 
