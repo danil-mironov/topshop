@@ -1,0 +1,15 @@
+{
+  "name": "topshop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Поиск самых выгодных цен на продукты в магазинах рядом с домом",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TopShop — где дешевле рядом с домом</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛒</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar__inner">
+      <a class="brand" href="/">
+        <span class="brand__logo">🛒</span>
+        <span><b>TopShop</b><small>где дешевле рядом с домом</small></span>
+      </a>
+      <button id="locationBtn" class="pill" type="button" title="Изменить адрес и магазины">
+        <span aria-hidden="true">📍</span><span id="locationText">…</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="defaultBanner" class="banner" hidden>
+      <span>Адрес не указан — пока ищу в магазинах у центра Москвы.</span>
+      <button type="button" class="btn btn--small" data-open-settings>Указать свой адрес</button>
+    </div>
+
+    <form id="searchForm" class="search" role="search" autocomplete="off">
+      <input id="q" name="q" type="search" placeholder="Что купить? Например: молоко 2,5%" maxlength="80" required autofocus>
+      <button class="btn" type="submit">Найти</button>
+    </form>
+    <div id="recent" class="chips"></div>
+
+    <section id="stores" class="stores" aria-label="Магазины"></section>
+
+    <section id="best" class="best" hidden></section>
+
+    <div id="controls" class="controls" hidden>
+      <label>Сортировка
+        <select id="sort">
+          <option value="unit">цена за кг / л / шт</option>
+          <option value="price">цена за упаковку</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="onlyPrimary"> только точные совпадения</label>
+      <label class="check"><input type="checkbox" id="onlyStock"> только в наличии</label>
+      <span id="countText" class="muted"></span>
+    </div>
+
+    <section id="results" class="results" aria-live="polite"></section>
+  </main>
+
+  <dialog id="settings" class="dialog">
+    <div class="dialog__head">
+      <h2>Где вы живёте</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Закрыть">✕</button>
+    </div>
+    <p class="muted">Цены и наличие зависят от города и конкретного магазина. Адрес хранится только у вас на компьютере
+      (в папке <code>data/</code>); чтобы найти координаты, введённый адрес отправляется в OpenStreetMap.</p>
+
+    <form id="addrForm" class="row">
+      <input id="addr" type="search" placeholder="Город, улица, дом" maxlength="200" required>
+      <button class="btn" type="submit">Найти</button>
+    </form>
+    <button id="geoBtn" type="button" class="link-btn">📍 Определить по геолокации браузера</button>
+    <div id="addrResults" class="list"></div>
+    <p id="currentAddr" class="current"></p>
+
+    <h3>Магазин «Магнит»</h3>
+    <p class="muted">У каждого магазина Магнита свои цены и наличие. По умолчанию берётся ближайший — можно выбрать другой.</p>
+    <div id="magnitStores" class="list"></div>
+
+    <h3>Остальные сети</h3>
+    <div id="otherChains" class="list list--static"></div>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
