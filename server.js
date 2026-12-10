@@ -1,12 +1,15 @@
 // TopShop: a local web app that compares grocery prices across nearby stores.
 // Run: npm start  →  http://localhost:3030
-// From a phone on the same Wi-Fi: npm run lan, then open the link it prints.
+// From a phone, at home over Wi-Fi or anywhere through Tailscale: npm run lan, then scan the
+// QR code it prints (it is in the address settings, too).
 
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { accessKey, gate, isAllowedHost, isLoopbackAddress, lanAddresses } from './src/access.js';
+import { qrText } from './public/qr.js';
+import { accessKey, addressKind, fromThisComputer, gate, isAllowedHost, lanAddresses } from './src/access.js';
 import { getContext, magnitNearby, placeOf, setLocation, setMagnitStore } from './src/context.js';
 import { geocode } from './src/geo.js';
 import { searchAll, searchStore } from './src/search.js';
@@ -68,10 +71,12 @@ function publicSettings(ctx) {
   };
 }
 
+// Links that open the app on a phone: through Tailscale (from anywhere) first, then Wi-Fi.
 async function phoneLinks() {
   if (!LAN) return [];
   const key = await accessKey();
-  return lanAddresses().map((ip) => `http://${ip}:${PORT}/?key=${key}`);
+  const links = lanAddresses().map((ip) => ({ url: `http://${ip}:${PORT}/?key=${key}`, via: addressKind(ip) }));
+  return [...links.filter((l) => l.via === 'tailscale'), ...links.filter((l) => l.via === 'wifi')];
 }
 
 function cleanQuery(value) {
@@ -111,15 +116,15 @@ const routes = {
     const { code } = await readJsonBody(req);
     sendJson(res, 200, publicSettings(await setMagnitStore(code)));
   },
-  // the link for the phone, shown only on this computer
+  // the links for the phone, shown only on this computer
   'GET /api/access': async (req, res) => {
-    const local = isLoopbackAddress(req.socket.remoteAddress);
+    const local = fromThisComputer(req.socket.remoteAddress, req.headers.host);
     sendJson(res, 200, { lan: LAN, links: local ? await phoneLinks() : [] });
   },
   // the version of the Chrome extension in this folder, and the folder itself (on this computer only)
   'GET /api/extension': async (req, res) => {
     const manifest = JSON.parse(await readFile(join(EXTENSION_DIR, 'manifest.json'), 'utf8'));
-    const local = isLoopbackAddress(req.socket.remoteAddress);
+    const local = fromThisComputer(req.socket.remoteAddress, req.headers.host);
     sendJson(res, 200, { version: manifest.version, dir: local ? EXTENSION_DIR.replace(/[\\/]$/, '') : null });
   },
 };
@@ -146,17 +151,22 @@ function checkOrigin(req) {
   if (req.method !== 'GET' && origin && new URL(origin).host !== req.headers.host) throw httpError(403, 'Forbidden origin');
 }
 
-// Other devices on the network get in with the secret link once, then by cookie.
+// Other devices get in with the secret link once, then by cookie.
 // Returns false when it has already answered (the redirect that sets the cookie).
 async function checkAccess(req, res, url) {
-  const verdict = await gate({ lan: LAN, remoteAddress: req.socket.remoteAddress, url, cookieHeader: req.headers.cookie });
+  const verdict = await gate({
+    remoteAddress: req.socket.remoteAddress,
+    hostHeader: req.headers.host,
+    url,
+    cookieHeader: req.headers.cookie,
+  });
   if (verdict.allow) return true;
   if (verdict.redirect) {
     res.writeHead(302, { 'Set-Cookie': verdict.cookie, Location: verdict.redirect, 'Cache-Control': 'no-store' });
     res.end();
     return false;
   }
-  throw httpError(401, 'Нужна ссылка с ключом: её показывает приложение на компьютере (в терминале и в настройках адреса).');
+  throw httpError(401, 'Нужна ссылка с ключом: её и QR-код показывает приложение на компьютере (в терминале и в настройках адреса).');
 }
 
 function sendError(res, url, status, message) {
@@ -185,12 +195,35 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, HOST, async () => {
   console.log(`TopShop запущен: http://localhost:${PORT}`);
-  if (LAN) {
-    const links = await phoneLinks();
-    console.log(
-      links.length
-        ? `С телефона в той же Wi-Fi сети откройте:\n${links.map((l) => `  ${l}`).join('\n')}\n(ссылка с ключом — не пересылайте её чужим)`
-        : 'Компьютер не подключён к локальной сети: открыть с телефона не получится.',
-    );
-  }
+  if (!LAN) return;
+  console.log(phoneHelp(await phoneLinks()));
+  stayAwake();
 });
+
+// What npm run lan prints: where the phone can open the app, and a QR code of the first link.
+function phoneHelp(links) {
+  if (!links.length) return 'Компьютер не подключён ни к Wi-Fi, ни к Tailscale: с телефона приложение не открыть.';
+  const lines = [];
+  const section = (via, title) => {
+    const own = links.filter((l) => l.via === via);
+    if (own.length) lines.push(title, ...own.map((l) => `  ${l.url}`));
+  };
+  section('tailscale', 'С телефона откуда угодно, через Tailscale:');
+  section('wifi', 'С телефона в той же Wi-Fi сети:');
+  if (!links.some((l) => l.via === 'tailscale')) {
+    lines.push('Чтобы открывать не только дома, включите Tailscale на компьютере и на телефоне и перезапустите приложение.');
+  }
+  if (process.stdout.isTTY) lines.push('Или наведите камеру телефона на код:', qrText(links[0].url));
+  lines.push('(в ссылках ключ — не пересылайте их чужим)');
+  return lines.join('\n');
+}
+
+// The phone reaches the app only while the Mac is awake: keep it from sleeping while the app
+// runs and the Mac is on the charger. The screen still turns off; a closed lid still sleeps.
+function stayAwake() {
+  if (process.platform !== 'darwin') return;
+  spawn('caffeinate', ['-s', '-w', String(process.pid)], { stdio: 'ignore' })
+    .on('error', () => {})
+    .unref();
+  console.log('Пока приложение запущено и Mac на зарядке, он не уснёт (крышку не закрывайте).');
+}

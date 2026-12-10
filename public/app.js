@@ -1,3 +1,5 @@
+import { qrSvg } from '/qr.js';
+
 const $ = (sel, root = document) => root.querySelector(sel);
 
 const esc = (s) =>
@@ -568,21 +570,39 @@ async function loadMagnitStores() {
   }
 }
 
-// The link for opening the app on a phone. Shown only on the computer the app runs on.
+// Links for opening the app on a phone, and a QR code of the first one (Tailscale if it is on).
+// Shown only on the computer the app runs on.
+const PHONE_VIA = {
+  tailscale: 'Откуда угодно — через Tailscale',
+  wifi: 'Дома — в той же Wi-Fi сети',
+};
+
 async function loadPhoneLinks() {
   const section = $('#phoneSection');
   section.hidden = !onThisComputer;
   if (section.hidden) return;
   try {
     const { lan, links } = await api('/api/access');
+    const tailscale = links.some((l) => l.via === 'tailscale');
     $('#phoneLinks').innerHTML = links.length
-      ? `<p class="muted">Телефон должен быть в той же Wi-Fi сети. В ссылке ключ: без него приложение на других устройствах не откроется.</p>
+      ? `<div class="phone-qr">${qrSvg(links[0].url)}
+          <p>Наведите камеру телефона на код — откроется TopShop.
+          ${
+            tailscale
+              ? 'Работает откуда угодно, пока на телефоне включён Tailscale (тот же аккаунт), а этот компьютер не спит.'
+              : 'Работает в той же Wi-Fi сети.'
+          }</p></div>
         ${links
-          .map((l) => `<div class="phone-link"><code>${esc(l)}</code><button type="button" class="btn btn--small" data-copy="${esc(l)}">Скопировать</button></div>`)
-          .join('')}`
+          .map(
+            (l) => `<div class="phone-link__via">${PHONE_VIA[l.via]}</div>
+              <div class="phone-link"><code>${esc(l.url)}</code><button type="button" class="btn btn--small" data-copy="${esc(l.url)}">Скопировать</button></div>`,
+          )
+          .join('')}
+        ${tailscale ? '' : '<p class="muted">Чтобы открывать не только дома, включите Tailscale на этом компьютере и на телефоне (один аккаунт) — здесь появится ссылка, которая работает откуда угодно.</p>'}
+        <p class="muted">В ссылках ключ: без него приложение на других устройствах не откроется. Не пересылайте их чужим.</p>`
       : lan
-        ? '<p class="muted">Компьютер сейчас не подключён к локальной сети.</p>'
-        : '<p class="muted">Запустите приложение командой <code>npm run lan</code> — здесь появится ссылка для телефона в той же Wi-Fi сети.</p>';
+        ? '<p class="muted">Компьютер не подключён ни к Wi-Fi, ни к Tailscale.</p>'
+        : '<p class="muted">Запустите приложение командой <code>npm run lan</code> — здесь появится QR-код для телефона: дома по Wi-Fi, а с Tailscale — откуда угодно.</p>';
   } catch (e) {
     $('#phoneLinks').innerHTML = `<span class="error">${esc(e.message)}</span>`;
   }
