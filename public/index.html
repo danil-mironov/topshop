@@ -2,7 +2,9 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="format-detection" content="telephone=no">
   <title>TopShop — где дешевле рядом с домом</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛒</text></svg>">
   <link rel="stylesheet" href="/style.css">
@@ -33,6 +35,7 @@
     <div id="recent" class="chips"></div>
 
     <section id="stores" class="stores" aria-label="Магазины"></section>
+    <div id="chainNotes" class="chain-notes"></div>
 
     <section id="best" class="best" hidden></section>
 
@@ -53,7 +56,7 @@
 
   <dialog id="settings" class="dialog">
     <div class="dialog__head">
-      <h2>Где вы живёте</h2>
+      <h2>Адрес и магазины</h2>
       <button type="button" class="icon-btn" data-close aria-label="Закрыть">✕</button>
     </div>
     <p class="muted">Цены и наличие зависят от города и конкретного магазина. Адрес хранится только у вас на компьютере
@@ -73,6 +76,16 @@
 
     <h3>Остальные сети</h3>
     <div id="otherChains" class="list list--static"></div>
+
+    <section id="extensionSection">
+      <h3>Пятёрочка и Перекрёсток</h3>
+      <div id="extensionInfo"></div>
+    </section>
+
+    <section id="phoneSection" hidden>
+      <h3>Открыть на телефоне</h3>
+      <div id="phoneLinks"></div>
+    </section>
   </dialog>
 
   <script type="module" src="/app.js"></script>

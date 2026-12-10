@@ -53,6 +53,8 @@ async function storesInRadius(lat, lon, radiusKm) {
       format: s.storeTypeV2,
       title: FORMATS[s.storeTypeV2].title,
       address: cleanAddress(s.address),
+      lat: s.coordinates.latitude,
+      lon: s.coordinates.longitude,
       distanceKm: +distanceKm({ lat, lon }, { lat: s.coordinates.latitude, lon: s.coordinates.longitude }).toFixed(2),
     }))
     .sort((a, b) => a.distanceKm - b.distanceKm);
@@ -68,6 +70,14 @@ export function nearbyStores(lat, lon, limit = 12) {
     return [];
   });
 }
+
+// The nearest store by default; the user can pick another one in the settings.
+export async function resolve(location, current) {
+  const stores = await nearbyStores(location.lat, location.lon);
+  // keep the user's pick, only fill in what settings saved by an older version lack
+  return (current?.code && stores.find((s) => s.code === current.code)) || stores[0] || { none: true };
+}
+export const isStale = (current) => Boolean(current.code) && current.lat == null;
 
 export async function search(query, ctx) {
   const store = ctx.stores.magnit;

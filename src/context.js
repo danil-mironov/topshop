@@ -1,10 +1,11 @@
-// Turns "where you live" into what each store needs: the nearest Magnit store,
-// the Fix Price city. Resolved lazily and saved to settings.
+// Turns "where you live" into what each store needs (the nearest Magnit store, the
+// Fix Price city, …). Every store module may export resolve(location, current) and
+// isStale(current, location); the answers are saved to settings as ctx.stores[id].
 
 import { reverseGeocode } from './geo.js';
 import { getSettings, saveSettings } from './settings.js';
-import * as fixprice from './stores/fixprice.js';
 import * as magnit from './stores/magnit.js';
+import { STORES } from './stores/index.js';
 
 let pending = null;
 
@@ -13,25 +14,18 @@ async function resolveMissing() {
   const errors = {};
   let changed = false;
 
-  if (!s.stores.magnit) {
-    try {
-      const [nearest] = await magnit.nearbyStores(s.location.lat, s.location.lon);
-      s.stores.magnit = nearest ?? { none: true };
-      changed = true;
-    } catch (e) {
-      errors.magnit = e.message;
-    }
-  }
-
-  const city = s.location.city || 'Москва';
-  if (!s.stores.fixprice || s.stores.fixprice.query !== city) {
-    try {
-      s.stores.fixprice = { ...(await fixprice.resolveCity(city)), query: city };
-      changed = true;
-    } catch (e) {
-      errors.fixprice = e.message;
-    }
-  }
+  await Promise.all(
+    STORES.filter((store) => store.resolve && !store.unavailable).map(async (store) => {
+      const current = s.stores[store.id];
+      if (current && !store.isStale?.(current, s.location)) return;
+      try {
+        s.stores[store.id] = await store.resolve(s.location, current);
+        changed = true;
+      } catch (e) {
+        errors[store.id] = e.message;
+      }
+    }),
+  );
 
   if (changed) await saveSettings();
   return errors;
@@ -43,6 +37,13 @@ export async function getContext() {
   });
   const errors = await pending;
   return { ...(await getSettings()), errors };
+}
+
+// The physical store a chain's prices come from, for a map link: { address, lat, lon } or null.
+export function placeOf(storeCtx) {
+  // a shop you can walk into: delivery-only chains (Лавка) have a zone, not an address
+  if (!storeCtx?.address || !Number.isFinite(storeCtx.lat) || !Number.isFinite(storeCtx.lon)) return null;
+  return { address: storeCtx.address ?? null, lat: storeCtx.lat, lon: storeCtx.lon };
 }
 
 export async function setLocation({ lat, lon, label, city }) {

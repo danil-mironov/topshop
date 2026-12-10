@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "TopShop: Пятёрочка и Перекрёсток",
+  "version": "0.1.0",
+  "description": "Ищет цены в Пятёрочке и Перекрёстке из вашего Chrome для приложения TopShop, запущенного на этом компьютере.",
+  "permissions": ["scripting", "storage", "alarms"],
+  "host_permissions": [
+    "https://5ka.ru/*",
+    "https://5d.5ka.ru/*",
+    "https://www.perekrestok.ru/*",
+    "https://x5m.x5.ru/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost:3030/*", "http://127.0.0.1:3030/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { makeMatcher } from '../src/match.js';
+import { makeMatcher, primaryFallback } from '../src/match.js';
 
 test('keeps products that contain every query word', () => {
   const m = makeMatcher('молоко');
@@ -51,6 +51,25 @@ test('adjective + product names count as the product, decorations do not', () =>
   assert.ok(makeMatcher('курица').isPrimary('Куриное филе охлаждённое 1 кг'));
   assert.ok(makeMatcher('гречка').isPrimary('Гречневая крупа ядрица 900 г'));
   assert.ok(makeMatcher('мороженое').isPrimary('Мороженое пломбир 80 г'));
+});
+
+test('a brand query finds every product of the brand', () => {
+  const monster = makeMatcher('Monster');
+  const can = 'Энергетический напиток, Monster Energy, без сахара, 500 мл';
+  assert.ok(monster.matches(can));
+  assert.ok(monster.isPrimary(can));
+
+  // brand + kind of product: the kind still decides
+  const milk = makeMatcher('молоко parmalat');
+  assert.ok(milk.isPrimary('Молоко Parmalat 3,5% 1 л'));
+  assert.ok(!milk.isPrimary('Коктейль молочный Parmalat 0,2 л'));
+});
+
+test('counts every relevant product when none looks like the product itself', () => {
+  const brandOnly = primaryFallback([{ primary: false }, { primary: false }]);
+  assert.ok(brandOnly.every((i) => i.primary));
+  const mixed = primaryFallback([{ primary: true }, { primary: false }]);
+  assert.deepEqual(mixed.map((i) => i.primary), [true, false]);
 });
 
 test('special kinds do not compete with the regular product unless asked for', () => {

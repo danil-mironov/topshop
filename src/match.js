@@ -32,16 +32,19 @@ const DIFFERENT_PRODUCT = /^(шоколадн|пластиков|декорат�
 // Special kinds that should not win "cheapest" against the regular product:
 // quail eggs are cheaper per piece than chicken eggs, but that comparison is meaningless.
 const SPECIAL_VARIETY = /перепел|детск|для детей|с \d+ ?(?:мес|лет)|безлактоз|растительн|кокосов|миндальн|соев/;
+// Words in Latin letters are brand names in Russian shops: "Monster", "Milka", "Coca-Cola".
+const isBrand = (token) => /^[a-z]/.test(token);
 
 export function makeMatcher(query) {
   const tokens = tokenize(query).filter((t) => t.length >= 2 || /\d/.test(t));
   const stems = tokens.map(stem);
-  const wordStems = stems.filter((s) => !/^\d/.test(s));
-  const mainWord = tokens.find((t) => !/^\d/.test(t)) ?? '';
+  // words that name the kind of product; a brand only has to be somewhere in the name
+  const productStems = stems.filter((s) => !/^\d/.test(s) && !isBrand(s));
+  const mainWord = tokens.find((t) => !/^\d/.test(t) && !isBrand(t)) ?? '';
 
   const hasStem = (words, flatName, s) =>
     /^\d/.test(s) ? flatName.includes(s) : words.some((w) => w.startsWith(s));
-  const hitsQuery = (word) => Boolean(word) && wordStems.some((s) => word.startsWith(s));
+  const hitsQuery = (word) => Boolean(word) && productStems.some((s) => word.startsWith(s));
   // the word is literally the query word: "мороженое" looks like an adjective but is the product
   const isQueryWord = (word) => word === mainWord || (mainWord.length >= 6 && word?.startsWith(mainWord));
 
@@ -63,9 +66,10 @@ export function makeMatcher(query) {
     },
     // the product itself is what was asked for, judging by the first two words of its name:
     // "Молоко …", "Греча ядрица", "Крупа гречневая", "Плавленый сыр" — but not
-    // "Молочный коктейль", "Шоколад молочный" or "Шоколадное яйцо"
+    // "Молочный коктейль", "Шоколад молочный" or "Шоколадное яйцо".
+    // A query of only a brand ("Monster") is satisfied by any product of the brand.
     isPrimary(name) {
-      if (!wordStems.length) return true;
+      if (!productStems.length) return true;
       const [first, second] = tokenize(name).filter((w) => !/^\d/.test(w));
       if (!first) return false;
       const firstHit = hitsQuery(first);
@@ -77,4 +81,11 @@ export function makeMatcher(query) {
       return secondHit && firstAdj && !DIFFERENT_PRODUCT.test(first);
     },
   };
+}
+
+// If nothing found looks like the product itself, the query is most likely a brand or a
+// name written in Russian ("Простоквашино", "Чудо"): then every relevant product counts.
+export function primaryFallback(items) {
+  if (items.length && !items.some((i) => i.primary)) for (const i of items) i.primary = true;
+  return items;
 }

@@ -16,8 +16,20 @@ const safeUrl = (u) => {
 const money = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const rub = (v) => `${money.format(v)} ₽`;
 const UNIT = { kg: 'кг', l: 'л', pcs: 'шт' };
+const UNIT_WORD = { kg: 'килограмм', l: 'литр', pcs: 'штуку' };
 const unitText = (u) => (u ? `${money.format(u.value)} ₽/${UNIT[u.base]}` : '');
 const group = (base) => (base === 'pcs' ? 'pcs' : 'mass');
+const distanceText = (km) => (km < 1 ? `${Math.round(km * 1000)} м` : `${money.format(+km.toFixed(1))} км`);
+// A pin in Yandex Maps (opens the app on a phone, the website on a computer);
+// without coordinates, a search for the store's address.
+const mapUrl = (p) => {
+  const [lat, lon] = [p.lat, p.lon].map((v) => (v == null || v === '' ? NaN : Number(v)));
+  return Number.isFinite(lat) && Number.isFinite(lon)
+    ? `https://yandex.ru/maps/?pt=${lon},${lat}&z=17&l=map`
+    : `https://yandex.ru/maps/?text=${encodeURIComponent(p.query ?? p.address ?? '')}`;
+};
+const mapLink = (p, text) =>
+  `<a class="map-link" href="${esc(mapUrl(p))}" target="_blank" rel="noopener noreferrer" title="Открыть в Яндекс Картах">${text}</a>`;
 const plural = (n, one, few, many) => {
   const m10 = n % 10;
   const m100 = n % 100;
@@ -26,12 +38,17 @@ const plural = (n, one, few, many) => {
   return many;
 };
 
+// the app runs on this computer (not opened from a phone over Wi-Fi)
+const onThisComputer = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+
 const state = {
   settings: null,
-  data: null,
-  loading: false,
+  data: null, // { query, stores, items, tookMs }: filled in chain by chain, as they answer
+  pending: new Set(), // chains that have not answered yet
   error: null,
   lastQuery: '',
+  extension: null, // { version } once the TopShop extension for Chrome says hello
+  extensionInfo: null, // { version, dir } of the extension folder that comes with the app
   sort: localStorage.getItem('sort') || 'unit',
   onlyPrimary: localStorage.getItem('onlyPrimary') !== '0',
   onlyStock: localStorage.getItem('onlyStock') !== '0',
@@ -69,10 +86,16 @@ function sortItems(items, how = state.sort) {
   });
 }
 
+// When nothing found looks like exactly what was asked for (a brand, say), every relevant product counts.
+function primaryTest() {
+  const any = (state.data?.items ?? []).some((i) => i.primary);
+  return (i) => !any || i.primary;
+}
+
 function filteredItems({ ignoreHidden = false } = {}) {
   let items = state.data?.items ?? [];
   if (!ignoreHidden) items = items.filter((i) => !state.hidden.has(i.storeId));
-  if (state.onlyPrimary) items = items.filter((i) => i.primary);
+  if (state.onlyPrimary) items = items.filter(primaryTest());
   if (state.onlyStock) items = items.filter((i) => i.inStock !== false);
   return items;
 }
@@ -105,6 +128,8 @@ function chainColor(id) {
   return state.settings?.chains.find((c) => c.id === id)?.color ?? '#888';
 }
 
+const chainName = (id) => state.settings?.chains.find((c) => c.id === id)?.name ?? id;
+
 function itemTags(i) {
   const tags = [`<span class="tag tag--store" style="background:${esc(chainColor(i.storeId))}">${esc(i.storeName)}</span>`];
   if (i.size) tags.push(`<span>${esc(i.size)}</span>`);
@@ -118,6 +143,46 @@ function itemTags(i) {
   }
   for (const t of i.tags ?? []) if (!/по карте|спеццена/i.test(t)) tags.push(`<span class="tag">${esc(t)}</span>`);
   return tags.join('');
+}
+
+// Fix Price: the nearest store that has the product in stock.
+function stockLine(i) {
+  const s = i.stock;
+  if (!s) return '';
+  if (s.none) return '<div class="item__stock muted">нет ни в одном магазине города</div>';
+  const more = s.nearby > 1 ? ` · ещё ${s.nearby - 1} ${plural(s.nearby - 1, 'магазин', 'магазина', 'магазинов')} рядом` : '';
+  return `<div class="item__stock">Есть в магазине ${mapLink(s, `📍 ${esc(s.address)}`)}
+    <span class="muted">· ${distanceText(s.distanceKm)} · ${esc(s.count)} шт${more}</span></div>`;
+}
+
+// Where to buy it: the nearest store that has it, or the store the chain's prices come from.
+function whereLine(i) {
+  if (i.stock) return stockLine(i);
+  const place = state.data?.stores.find((s) => s.id === i.storeId)?.place;
+  return place ? `<div class="item__stock">В магазине ${mapLink(place, `📍 ${esc(place.address ?? 'на карте')}`)}</div>` : '';
+}
+
+// Chains without a card: those that need the extension, and those whose prices we cannot get.
+function renderChainNotes(chains) {
+  const notes = [];
+  const bridged = chains.filter((c) => c.bridge);
+  if (bridged.length && !state.extension) {
+    const names = bridged.map((c) => esc(c.name)).join(' и ');
+    notes.push(
+      onThisComputer
+        ? `<p>${names} — через расширение для Chrome. <button type="button" class="link-btn" data-open-settings="extension">Как подключить</button></p>`
+        : `<p>${names} — только на компьютере, в Chrome с расширением TopShop.</p>`,
+    );
+  }
+  const blocked = chains.filter((c) => c.unavailable);
+  if (blocked.length) {
+    notes.push(`<details><summary>Нет цен: ${blocked.map((c) => esc(c.name)).join(', ')}</summary>
+      <ul>${blocked.map((c) => `<li><b>${esc(c.name)}</b> — ${esc(c.unavailable)}</li>`).join('')}</ul></details>`);
+  }
+  const box = $('#chainNotes');
+  const open = box.querySelector('details')?.open; // keep the list open across re-renders
+  box.innerHTML = notes.join('');
+  if (open) box.querySelector('details').open = true;
 }
 
 function renderStores() {
@@ -137,39 +202,41 @@ function renderStores() {
     .filter((i) => i.unitPrice && group(i.unitPrice.base) === g)
     .sort((a, b) => a.unitPrice.value - b.unitPrice.value)[0]?.storeId;
 
+  renderChainNotes(chains);
+
   box.innerHTML = chains
+    .filter((c) => !c.unavailable && (!c.bridge || state.extension))
     .map((c) => {
       const r = byId[c.id];
       const shop = r?.shop ?? c.shop;
+      const place = r?.place ?? c.place;
       const off = state.hidden.has(c.id);
-      if (c.unavailable) {
-        return `<div class="store store--unavailable" title="${esc(c.unavailable)}">
-          <div class="store__name"><span class="store__dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</div>
-          <div class="store__line">нет доступа ⓘ</div>
-          <div class="store__shop">сайт закрыт антибот-защитой</div>
-        </div>`;
-      }
       let line = shop ? '' : '&nbsp;';
       let cls = '';
-      if (state.loading) line = 'ищу…';
+      let found = '';
+      if (state.pending.has(c.id)) line = 'ищу…';
       else if (r?.status === 'error') {
         cls = 'store--error';
         line = `ошибка: ${esc(r.message)}`;
       } else if (r?.status === 'ok') {
+        // the package price of this store's best buy; price per kg/l next to it for comparison
         const best = bestPerStore[c.id];
         const n = visible.filter((i) => i.storeId === c.id).length;
+        found = n ? `${n} ${plural(n, 'товар', 'товара', 'товаров')} · ` : '';
         line = best
-          ? `${n} ${plural(n, 'товар', 'товара', 'товаров')} · от <span class="store__price">${esc(best.unitPrice && group(best.unitPrice.base) === g ? unitText(best.unitPrice) : rub(best.price))}</span>`
+          ? `<span class="store__price">${esc(rub(best.price))}</span>${best.unitPrice && group(best.unitPrice.base) === g ? ` <span class="muted">· ${esc(unitText(best.unitPrice))}</span>` : ''}`
           : 'ничего не нашлось';
       }
-      const isWinner = !state.loading && winner === c.id && !off;
-      return `<button type="button" class="store ${cls} ${off ? 'store--off' : ''} ${isWinner ? 'store--winner' : ''}"
-          data-store="${esc(c.id)}" title="${off ? 'Показать товары этого магазина' : 'Скрыть товары этого магазина'}">
+      const isWinner = !state.pending.size && winner === c.id && !off;
+      // the whole card toggles the store's products (the button stretches over it); the address opens the map
+      return `<div class="store ${cls} ${off ? 'store--off' : ''} ${isWinner ? 'store--winner' : ''}">
         ${isWinner ? '<span class="store__badge">дешевле всех</span>' : ''}
-        <div class="store__name"><span class="store__dot" style="background:${esc(c.color)}"></span>${esc(c.name)}</div>
+        <div class="store__name"><span class="store__dot" style="background:${esc(c.color)}"></span><button type="button"
+          class="store__toggle" data-store="${esc(c.id)}" aria-pressed="${!off}"
+          title="${off ? 'Показать товары этого магазина' : 'Скрыть товары этого магазина'}">${esc(c.name)}</button></div>
         <div class="store__line">${line}</div>
-        <div class="store__shop" title="${esc(shop ?? '')}">${esc(shop ?? '')}</div>
-      </button>`;
+        <div class="store__shop" title="${esc(shop ?? '')}">${esc(found)}${place ? mapLink(place, esc(shop ?? place.address ?? 'на карте')) : esc(shop ?? '')}</div>
+      </div>`;
     })
     .join('');
 }
@@ -188,13 +255,14 @@ function renderBest(items) {
   box.innerHTML = `
     ${thumb(byUnit)}
     <div>
-      <div class="best__label">Выгоднее всего</div>
+      <div class="best__label">Выгоднее всего · по цене за ${UNIT_WORD[byUnit.unitPrice.base]}</div>
       <div class="best__name">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(byUnit.name)}</a>` : esc(byUnit.name)}</div>
       <div class="item__meta">${itemTags(byUnit)}</div>
+      ${whereLine(byUnit)}
     </div>
     <div class="best__price">
-      <b>${unitText(byUnit.unitPrice)}</b>
-      <span class="muted">${byUnit.oldPrice ? `<s>${rub(byUnit.oldPrice)}</s> ` : ''}${rub(byUnit.price)} за упаковку</span>
+      <b>${rub(byUnit.price)}</b>
+      <span class="muted">${byUnit.oldPrice ? `<s>${rub(byUnit.oldPrice)}</s> · ` : ''}${unitText(byUnit.unitPrice)}</span>
     </div>
     ${
       byPrice && byPrice.id !== byUnit.id
@@ -209,12 +277,6 @@ function renderResults() {
   const box = $('#results');
   const controls = $('#controls');
 
-  if (state.loading) {
-    controls.hidden = true;
-    $('#best').hidden = true;
-    box.innerHTML = '<p class="hint">Спрашиваю магазины…</p>' + '<div class="skeleton"></div>'.repeat(5);
-    return;
-  }
   if (state.error) {
     controls.hidden = true;
     $('#best').hidden = true;
@@ -230,6 +292,12 @@ function renderResults() {
   }
 
   const items = sortItems(filteredItems());
+  if (!items.length && state.pending.size) {
+    controls.hidden = true;
+    $('#best').hidden = true;
+    box.innerHTML = '<p class="hint">Спрашиваю магазины…</p>' + '<div class="skeleton"></div>'.repeat(5);
+    return;
+  }
   const best = renderBest(items);
   controls.hidden = false;
   $('#sort').value = state.sort;
@@ -237,7 +305,10 @@ function renderResults() {
   $('#onlyStock').checked = state.onlyStock;
 
   const total = state.data.items.filter((i) => !state.hidden.has(i.storeId)).length;
-  $('#countText').textContent = `${items.length} из ${total} ${plural(total, 'товара', 'товаров', 'товаров')} · ${(state.data.tookMs / 1000).toFixed(1)} с`;
+  const waiting = [...state.pending].map(chainName);
+  $('#countText').textContent =
+    `${items.length} из ${total} ${plural(total, 'товара', 'товаров', 'товаров')} · ${(state.data.tookMs / 1000).toFixed(1)} с` +
+    (waiting.length ? ` · ещё ищу: ${waiting.join(', ')}` : '');
 
   if (!items.length) {
     const hiddenBySimilar = state.onlyPrimary && total > 0;
@@ -248,17 +319,20 @@ function renderResults() {
 
   const rows = items.map((i) => {
     const link = safeUrl(i.url);
-    const tag = link ? 'a' : 'div';
-    const attrs = link ? ` href="${esc(link)}" target="_blank" rel="noopener noreferrer"` : '';
     const cls = ['item', best && i.id === best.id ? 'item--winner' : '', i.inStock === false ? 'item--out' : ''].join(' ');
-    return `<${tag} class="${cls}"${attrs}>
+    // the product link stretches over the whole row; the store address inside opens the map
+    const name = link
+      ? `<a class="item__link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(i.name)}</a>`
+      : esc(i.name);
+    return `<div class="${cls}">
       ${thumb(i)}
-      <div><div class="item__name">${esc(i.name)}</div><div class="item__meta">${itemTags(i)}</div></div>
+      <div class="item__body"><div class="item__name">${name}</div><div class="item__meta">${itemTags(i)}</div>${stockLine(i)}</div>
       ${priceBlock(i)}
-    </${tag}>`;
+    </div>`;
   });
 
-  const similar = state.data.items.filter((i) => !state.hidden.has(i.storeId) && !i.primary).length;
+  const isPrimary = primaryTest();
+  const similar = state.data.items.filter((i) => !state.hidden.has(i.storeId) && !isPrimary(i)).length;
   if (state.onlyPrimary && similar) {
     rows.push(`<p class="hint">Скрыто похожих товаров: ${similar} (например, «молочный коктейль» при поиске «молоко»).
       <button type="button" class="link-btn" data-show-similar>Показать</button></p>`);
@@ -286,27 +360,115 @@ function render() {
   renderResults();
 }
 
+/* ---------- the TopShop extension for Chrome: Пятёрочка and Перекрёсток ---------- */
+// Their sites do not answer programs, only browsers. The extension asks them from this
+// Chrome and passes the products here through window messages (see extension/bridge.js).
+
+const bridge = { waiting: new Map(), seq: 0 };
+
+window.addEventListener('message', (e) => {
+  if (e.source !== window || e.origin !== location.origin) return;
+  const m = e.data;
+  if (m?.topshop === 'hello') {
+    const first = !state.extension;
+    state.extension = { version: String(m.version ?? '') };
+    if (first) onExtension();
+  } else if (m?.topshop === 'response' && bridge.waiting.has(m.id)) {
+    bridge.waiting.get(m.id)(m);
+    bridge.waiting.delete(m.id);
+  }
+});
+window.postMessage({ topshop: 'ping' }, location.origin);
+
+function askExtension(chain, q, timeoutMs = 45000) {
+  const { lat, lon } = state.settings.location;
+  return new Promise((resolve, reject) => {
+    const id = `${Date.now()}-${++bridge.seq}`;
+    const timer = setTimeout(() => {
+      bridge.waiting.delete(id);
+      reject(new Error('расширение не ответило вовремя'));
+    }, timeoutMs);
+    bridge.waiting.set(id, (m) => {
+      clearTimeout(timer);
+      m.ok ? resolve(m.data) : reject(new Error(m.error || 'ошибка расширения'));
+    });
+    window.postMessage({ topshop: 'request', id, op: 'search', chain: chain.id, q, lat, lon }, location.origin);
+  });
+}
+
+// What the extension found goes to the app's server, which reads it like any other chain's answer.
+async function searchViaExtension(chain, q) {
+  let ext;
+  try {
+    ext = await askExtension(chain, q);
+  } catch (e) {
+    ext = { error: e.message };
+  }
+  return api('/api/search/store', { method: 'POST', body: JSON.stringify({ store: chain.id, q, ext }) });
+}
+
+// The extension said hello after the page had already searched: ask its chains now.
+function onExtension() {
+  render();
+  if (dialog.open) loadExtensionInfo();
+  if (!state.data || state.error) return;
+  const chains = (state.settings?.chains ?? []).filter(
+    (c) => c.bridge && !state.pending.has(c.id) && !state.data.stores.some((s) => s.id === c.id),
+  );
+  if (chains.length) searchChains(searchSeq, state.lastQuery, chains);
+}
+
 /* ---------- actions ---------- */
 
-async function runSearch(q) {
-  q = q.trim();
+let searchSeq = 0; // a newer search makes the answers to an older one stale
+
+function runSearch(q) {
+  q = q.trim().replace(/\s+/g, ' ');
   if (!q) return;
+  const seq = ++searchSeq;
   state.lastQuery = q;
-  state.loading = true;
   state.error = null;
+  state.data = { query: q, stores: [], items: [], tookMs: 0, started: performance.now() };
+  state.pending = new Set();
   $('#q').value = q;
   history.replaceState(null, '', `?q=${encodeURIComponent(q)}`);
   const recent = [q, ...JSON.parse(localStorage.getItem('recent') || '[]').filter((x) => x !== q)].slice(0, 8);
   localStorage.setItem('recent', JSON.stringify(recent));
   renderRecent();
+  const chains = (state.settings?.chains ?? []).filter((c) => !c.unavailable && (!c.bridge || state.extension));
+  searchChains(seq, q, chains);
+}
+
+// Asks every chain separately and shows each one as soon as it answers:
+// some answer in a second, some take ten.
+async function searchChains(seq, q, chains) {
+  for (const c of chains) state.pending.add(c.id);
   render();
-  try {
-    state.data = await api(`/api/search?q=${encodeURIComponent(q)}`);
-  } catch (e) {
-    state.data = null;
-    state.error = e.message;
-  } finally {
-    state.loading = false;
+  let failed = 0;
+  let lastError = null;
+  await Promise.all(
+    chains.map(async (c) => {
+      let result;
+      try {
+        result = c.bridge
+          ? await searchViaExtension(c, q)
+          : await api(`/api/search/store?store=${encodeURIComponent(c.id)}&q=${encodeURIComponent(q)}`);
+      } catch (e) {
+        failed++;
+        lastError = e;
+        result = { store: { id: c.id, name: c.name, color: c.color, status: 'error', message: e.message, count: 0 }, items: [] };
+      }
+      if (seq !== searchSeq) return;
+      state.data.stores = [...state.data.stores.filter((s) => s.id !== c.id), result.store];
+      state.data.items = [...state.data.items.filter((i) => i.storeId !== c.id), ...result.items];
+      state.data.tookMs = performance.now() - state.data.started;
+      state.pending.delete(c.id);
+      render();
+    }),
+  );
+  // not a single answer: the app's own server is not running
+  if (seq === searchSeq && chains.length && failed === chains.length && !state.data.items.length) {
+    state.error = lastError?.message ?? 'сервер приложения не отвечает';
     render();
   }
 }
@@ -327,8 +489,15 @@ function renderSettingsInfo() {
     ? '<span class="muted">Сейчас: центр Москвы (адрес не указан)</span>'
     : `Сейчас: <b>${esc(s.location.label)}</b>`;
   $('#otherChains').innerHTML = s.chains
-    .filter((c) => c.id !== 'magnit')
-    .map((c) => `<div><b>${esc(c.name)}</b> — <span class="muted">${esc(c.unavailable ? 'нет доступа: сайт закрыт антибот-защитой' : c.shop ?? '')}</span></div>`)
+    .filter((c) => c.id !== 'magnit' && !c.unavailable)
+    .map((c) => {
+      const shop = c.bridge
+        ? state.extension
+          ? 'магазин по вашему адресу подбирает расширение'
+          : 'нужно расширение для Chrome (ниже)'
+        : (c.shop ?? '');
+      return `<div><b>${esc(c.name)}</b> — <span class="muted">${esc(shop)}</span>${c.place ? ` · ${mapLink(c.place, 'на карте')}` : ''}</div>`;
+    })
     .join('');
 }
 
@@ -341,9 +510,12 @@ async function loadMagnitStores() {
     box.innerHTML = stores.length
       ? stores
           .map(
-            (s) => `<button type="button" data-magnit="${esc(s.code)}" aria-pressed="${s.code === current}">
-              ${esc(s.address)} <small>${esc(s.title)} · ${s.distanceKm < 1 ? `${Math.round(s.distanceKm * 1000)} м` : `${money.format(s.distanceKm)} км`}</small>
-            </button>`,
+            (s) => `<div class="list__row">
+              <button type="button" data-magnit="${esc(s.code)}" aria-pressed="${s.code === current}">
+                ${esc(s.address)} <small>${esc(s.title)} · ${distanceText(s.distanceKm)}</small>
+              </button>
+              ${Number.isFinite(s.lat) ? mapLink(s, 'карта') : ''}
+            </div>`,
           )
           .join('')
       : '<span class="muted">Рядом магазинов Магнит не нашлось.</span>';
@@ -352,11 +524,61 @@ async function loadMagnitStores() {
   }
 }
 
-function openSettings() {
+// The link for opening the app on a phone. Shown only on the computer the app runs on.
+async function loadPhoneLinks() {
+  const section = $('#phoneSection');
+  section.hidden = !onThisComputer;
+  if (section.hidden) return;
+  try {
+    const { lan, links } = await api('/api/access');
+    $('#phoneLinks').innerHTML = links.length
+      ? `<p class="muted">Телефон должен быть в той же Wi-Fi сети. В ссылке ключ: без него приложение на других устройствах не откроется.</p>
+        ${links
+          .map((l) => `<div class="phone-link"><code>${esc(l)}</code><button type="button" class="btn btn--small" data-copy="${esc(l)}">Скопировать</button></div>`)
+          .join('')}`
+      : lan
+        ? '<p class="muted">Компьютер сейчас не подключён к локальной сети.</p>'
+        : '<p class="muted">Запустите приложение командой <code>npm run lan</code> — здесь появится ссылка для телефона в той же Wi-Fi сети.</p>';
+  } catch (e) {
+    $('#phoneLinks').innerHTML = `<span class="error">${esc(e.message)}</span>`;
+  }
+}
+
+// How to add the extension, or that it is there.
+async function loadExtensionInfo() {
+  const box = $('#extensionInfo');
+  if (!state.extensionInfo && onThisComputer) state.extensionInfo = await api('/api/extension').catch(() => null);
+  const latest = state.extensionInfo?.version;
+  if (state.extension) {
+    const outdated = latest && state.extension.version && latest !== state.extension.version;
+    box.innerHTML = `<p>✅ Расширение подключено: цены Пятёрочки и Перекрёстка приходят из вашего Chrome.</p>
+      ${outdated ? `<p class="muted">Есть новая версия (${esc(latest)}): на странице <code>chrome://extensions</code> нажмите ↻ у «TopShop» и обновите эту страницу.</p>` : ''}`;
+    return;
+  }
+  if (!onThisComputer) {
+    box.innerHTML = '<p class="muted">Работает только на компьютере, в Chrome с расширением TopShop.</p>';
+    return;
+  }
+  const dir = state.extensionInfo?.dir;
+  box.innerHTML = `<p class="muted">Их сайты отвечают только браузеру, а не программам. Расширение спрашивает их из вашего Chrome,
+      как будто вы открыли сайт сами, и передаёт сюда только найденные товары.</p>
+    <ol class="steps">
+      <li>Откройте в Chrome адрес <code>chrome://extensions</code> и включите «Режим разработчика» (справа вверху).</li>
+      <li>Нажмите «Загрузить распакованное расширение» и выберите папку
+        ${dir ? `<span class="phone-link"><code>${esc(dir)}</code><button type="button" class="btn btn--small" data-copy="${esc(dir)}">Скопировать</button></span>
+          <span class="muted">На Mac в окне выбора нажмите ⌘⇧G и вставьте путь.</span>` : '<code>extension</code> в папке TopShop.'}</li>
+      <li>Обновите эту страницу.</li>
+    </ol>
+    <p class="muted">Если сайт попросит пройти проверку, откройте его в Chrome и пройдите её сами: расширение проверки не обходит.</p>`;
+}
+
+function openSettings(section) {
   renderSettingsInfo();
   $('#addrResults').innerHTML = '';
   dialog.showModal();
-  loadMagnitStores();
+  const loading = Promise.all([loadMagnitStores(), loadPhoneLinks(), loadExtensionInfo()]);
+  // scroll once the lists above have their final height
+  if (section) loading.then(() => $(`#${section}Section`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 }
 
 async function applyLocation(body) {
@@ -416,6 +638,14 @@ dialog.addEventListener('click', async (e) => {
     if (!inside) dialog.close();
     return;
   }
+  const copy = e.target.closest('[data-copy]');
+  if (copy) {
+    navigator.clipboard
+      .writeText(copy.dataset.copy)
+      .then(() => (copy.textContent = 'Скопировано'))
+      .catch(() => (copy.textContent = 'Не вышло — выделите и скопируйте'));
+    return;
+  }
   const addr = e.target.closest('[data-addr]');
   if (addr) {
     const r = geocodeResults[Number(addr.dataset.addr)];
@@ -446,7 +676,8 @@ $('#searchForm').addEventListener('submit', (e) => {
 document.addEventListener('click', (e) => {
   const chip = e.target.closest('[data-q]');
   if (chip) return runSearch(chip.dataset.q);
-  if (e.target.closest('[data-open-settings], #locationBtn')) return openSettings();
+  const opener = e.target.closest('[data-open-settings], #locationBtn');
+  if (opener) return openSettings(opener.dataset.openSettings || null);
   if (e.target.closest('[data-show-similar]')) {
     state.onlyPrimary = false;
     localStorage.setItem('onlyPrimary', '0');

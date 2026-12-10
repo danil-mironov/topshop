@@ -97,11 +97,28 @@ select { height: 34px; padding: 0 8px; margin-left: 6px; }
 .store__shop { margin-top: 2px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .store__price { font-weight: 650; }
 .store--off { opacity: 0.45; }
-.store--unavailable { background: #f9fafb; box-shadow: none; cursor: help; }
-.store--unavailable .store__line { color: var(--muted); }
 .store--error .store__line { color: var(--bad); }
+.chain-notes { margin: 8px 2px 0; font-size: 13px; color: var(--muted); }
+.chain-notes p { margin: 0 0 4px; }
+.chain-notes .link-btn { padding: 0; font-size: 13px; }
+.chain-notes summary { cursor: pointer; }
+.chain-notes ul { margin: 6px 0 0; padding-left: 18px; }
+.chain-notes li { margin: 2px 0; }
+.steps { margin: 8px 0; padding-left: 20px; }
+.steps li { margin: 6px 0; }
 .store--winner { border-color: var(--good); box-shadow: 0 0 0 1px var(--good) inset; }
-.store__badge { position: absolute; top: 10px; right: 10px; font-size: 11px; font-weight: 700; color: var(--good); }
+.store__badge { display: block; margin: -2px 0 2px; font-size: 11px; font-weight: 700; color: var(--good); text-transform: uppercase; letter-spacing: 0.03em; }
+/* the store name is the toggle button, stretched over the whole card */
+.store__toggle { all: unset; cursor: pointer; overflow-wrap: anywhere; }
+.store__toggle::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+.store__toggle:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* links to Yandex Maps sit above the stretched card/row links */
+.map-link {
+  position: relative; z-index: 1; color: inherit;
+  text-decoration: underline; text-decoration-color: rgba(107, 114, 128, 0.5); text-underline-offset: 2px;
+}
+.map-link:hover { color: var(--accent); text-decoration-color: currentColor; }
 
 /* best offer */
 .best {
@@ -123,11 +140,16 @@ select { height: 34px; padding: 0 8px; margin-left: 6px; }
 /* results */
 .results { display: grid; gap: 8px; margin: 8px 0 40px; }
 .item {
-  display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center;
+  position: relative; display: grid; grid-template-columns: 64px 1fr auto; gap: 14px; align-items: center;
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 10px 14px 10px 10px; color: inherit; text-decoration: none; box-shadow: var(--shadow);
 }
 .item:hover { border-color: #c9ced6; }
+.item__body { min-width: 0; }
+.item__link { color: inherit; text-decoration: none; }
+.item__link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius); }
+.item__link:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+.item__stock { margin-top: 5px; font-size: 13px; }
 .item--winner { border-color: var(--good); box-shadow: 0 0 0 1px var(--good) inset; }
 .item--out { opacity: 0.55; }
 .thumb { width: 64px; height: 64px; border-radius: 10px; object-fit: contain; background: #f3f4f6; }
@@ -172,21 +194,55 @@ select { height: 34px; padding: 0 8px; margin-left: 6px; }
 .list button:hover { border-color: #c9ced6; }
 .list button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .list small { display: block; color: var(--muted); font-size: 12.5px; }
+.list__row { display: flex; gap: 8px; align-items: center; }
+.list__row button { flex: 1; min-width: 0; }
+.list__row .map-link { font-size: 13px; padding: 8px 2px; }
 .list--static div { font-size: 14px; padding: 2px 0; }
 .error { color: var(--bad); font-size: 14px; }
+.phone-link { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.phone-link code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 8px; user-select: all; }
 
+/* phones */
 @media (max-width: 640px) {
+  .wrap { padding: 0 12px; }
+  .topbar__inner { height: 54px; }
   .brand small { display: none; }
-  .stores { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .store { min-height: 0; padding: 10px; }
-  .store__badge { position: static; display: block; margin-bottom: 2px; }
-  .best { grid-template-columns: 56px 1fr; }
+  .pill { max-width: 62vw; padding: 7px 12px; }
+  .banner { font-size: 14px; }
+
+  .search { margin-top: 14px; }
+  .search input { height: 48px; font-size: 16px; } /* under 16px iOS zooms the page on focus */
+  .search .btn { height: 48px; padding: 0 16px; }
+  /* recent searches and store cards scroll sideways instead of growing the page */
+  .chips, .stores {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    margin-inline: -12px; padding-inline: 12px;
+  }
+  .chips::-webkit-scrollbar, .stores::-webkit-scrollbar { display: none; }
+  .chip { flex: none; padding: 7px 13px; font-size: 14px; }
+  .stores { display: flex; gap: 8px; margin-top: 14px; padding-block: 2px 6px; scroll-snap-type: x proximity; }
+  .store { flex: 0 0 min(46vw, 200px); min-width: 0; min-height: 0; padding: 10px; scroll-snap-align: start; }
+
+  .best { grid-template-columns: 56px 1fr; gap: 12px; padding: 12px; }
   .best .thumb { width: 56px; height: 56px; }
-  .best__price { grid-column: 1 / -1; text-align: left; }
-  .item { grid-template-columns: 52px 1fr; }
+  .best__name { font-size: 15px; }
+  .best__price { grid-column: 1 / -1; text-align: left; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+  .best__price b { display: inline; }
+
+  .controls { gap: 10px 16px; }
+  .controls > label:first-child { display: flex; align-items: center; width: 100%; }
+  .controls select { flex: 1; height: 40px; font-size: 16px; }
+  .check input { width: 18px; height: 18px; }
+  .controls #countText { margin-left: 0; width: 100%; }
+
+  .item { grid-template-columns: 52px 1fr; gap: 10px; padding: 10px; }
   .thumb { width: 52px; height: 52px; }
   .price { grid-column: 2; text-align: left; }
   .price b { display: inline; margin-right: 6px; }
   .price small { display: inline; }
-  .controls #countText { margin-left: 0; width: 100%; }
+
+  /* settings open as a full screen sheet */
+  .dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; padding: 16px 14px 28px; }
+  .dialog input[type="search"] { font-size: 16px; }
+  .list button { padding: 11px 12px; }
 }

@@ -1,19 +1,22 @@
 // TopShop: a local web app that compares grocery prices across nearby stores.
 // Run: npm start  →  http://localhost:3030
+// From a phone on the same Wi-Fi: npm run lan, then open the link it prints.
 
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getContext, magnitNearby, setLocation, setMagnitStore } from './src/context.js';
+import { accessKey, gate, isAllowedHost, isLoopbackAddress, lanAddresses } from './src/access.js';
+import { getContext, magnitNearby, placeOf, setLocation, setMagnitStore } from './src/context.js';
 import { geocode } from './src/geo.js';
-import { searchAll } from './src/search.js';
+import { searchAll, searchStore } from './src/search.js';
 import { STORES } from './src/stores/index.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
+const EXTENSION_DIR = fileURLToPath(new URL('./extension/', import.meta.url));
 const PORT = Number(process.env.PORT) || 3030;
-const HOST = process.env.HOST || '127.0.0.1';
-const LOOPBACK = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
+const LAN = process.argv.includes('--lan') || !['127.0.0.1', 'localhost', '::1', undefined].includes(process.env.HOST);
+const HOST = process.env.HOST || (LAN ? '0.0.0.0' : '127.0.0.1');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -22,6 +25,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
@@ -31,12 +35,12 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-async function readJsonBody(req) {
+async function readJsonBody(req, limit = 64 * 1024) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 64 * 1024) throw httpError(413, 'Слишком большой запрос');
+    if (size > limit) throw httpError(413, 'Слишком большой запрос');
     chunks.push(chunk);
   }
   try {
@@ -56,17 +60,43 @@ function publicSettings(ctx) {
       name: s.name,
       color: s.color,
       unavailable: s.unavailable ?? null,
+      bridge: s.bridge ?? null,
       shop: s.shopLabel?.(ctx) ?? null,
+      place: placeOf(ctx.stores[s.id]),
     })),
   };
 }
 
+async function phoneLinks() {
+  if (!LAN) return [];
+  const key = await accessKey();
+  return lanAddresses().map((ip) => `http://${ip}:${PORT}/?key=${key}`);
+}
+
+function cleanQuery(value) {
+  const q = String(value ?? '').trim().replace(/\s+/g, ' ');
+  if (!q) throw httpError(400, 'Напишите, что ищем');
+  if (q.length > 80) throw httpError(400, 'Слишком длинный запрос');
+  return q;
+}
+
+async function oneStore(storeId, q, ext) {
+  const result = await searchStore(String(storeId ?? ''), q, ext);
+  if (!result) throw httpError(404, 'Нет такой сети');
+  return result;
+}
+
 const routes = {
-  'GET /api/search': async (req, res, url) => {
-    const q = (url.searchParams.get('q') ?? '').trim().replace(/\s+/g, ' ');
-    if (!q) throw httpError(400, 'Напишите, что ищем');
-    if (q.length > 80) throw httpError(400, 'Слишком длинный запрос');
-    sendJson(res, 200, await searchAll(q));
+  'GET /api/search': async (req, res, url) => sendJson(res, 200, await searchAll(cleanQuery(url.searchParams.get('q')))),
+  // one chain: the page asks all of them in parallel and shows each as soon as it answers
+  'GET /api/search/store': async (req, res, url) =>
+    sendJson(res, 200, await oneStore(url.searchParams.get('store'), cleanQuery(url.searchParams.get('q')))),
+  // what the Chrome extension found in a chain the app cannot ask itself (Пятёрочка, Перекрёсток)
+  'POST /api/search/store': async (req, res) => {
+    const body = await readJsonBody(req, 512 * 1024);
+    const chain = STORES.find((s) => s.id === body.store);
+    if (!chain?.bridge) throw httpError(400, 'Эта сеть не работает через расширение');
+    sendJson(res, 200, await oneStore(chain.id, cleanQuery(body.q), body.ext));
   },
   'GET /api/settings': async (req, res) => sendJson(res, 200, publicSettings(await getContext())),
   'POST /api/location': async (req, res) => sendJson(res, 200, publicSettings(await setLocation(await readJsonBody(req)))),
@@ -79,6 +109,17 @@ const routes = {
   'POST /api/stores/magnit': async (req, res) => {
     const { code } = await readJsonBody(req);
     sendJson(res, 200, publicSettings(await setMagnitStore(code)));
+  },
+  // the link for the phone, shown only on this computer
+  'GET /api/access': async (req, res) => {
+    const local = isLoopbackAddress(req.socket.remoteAddress);
+    sendJson(res, 200, { lan: LAN, links: local ? await phoneLinks() : [] });
+  },
+  // the version of the Chrome extension in this folder, and the folder itself (on this computer only)
+  'GET /api/extension': async (req, res) => {
+    const manifest = JSON.parse(await readFile(join(EXTENSION_DIR, 'manifest.json'), 'utf8'));
+    const local = isLoopbackAddress(req.socket.remoteAddress);
+    sendJson(res, 200, { version: manifest.version, dir: local ? EXTENSION_DIR.replace(/[\\/]$/, '') : null });
   },
 };
 
@@ -99,26 +140,56 @@ async function serveStatic(res, pathname) {
 // Only answer pages served from this app (blocks other sites in your browser
 // from calling the local API, and DNS-rebinding tricks).
 function checkOrigin(req) {
-  const host = req.headers.host ?? '';
-  if (LOOPBACK && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) throw httpError(403, 'Forbidden host');
+  if (!isAllowedHost(req.headers.host, LAN)) throw httpError(403, 'Forbidden host');
   const origin = req.headers.origin;
-  if (req.method !== 'GET' && origin && new URL(origin).host !== host) throw httpError(403, 'Forbidden origin');
+  if (req.method !== 'GET' && origin && new URL(origin).host !== req.headers.host) throw httpError(403, 'Forbidden origin');
+}
+
+// Other devices on the network get in with the secret link once, then by cookie.
+// Returns false when it has already answered (the redirect that sets the cookie).
+async function checkAccess(req, res, url) {
+  const verdict = await gate({ lan: LAN, remoteAddress: req.socket.remoteAddress, url, cookieHeader: req.headers.cookie });
+  if (verdict.allow) return true;
+  if (verdict.redirect) {
+    res.writeHead(302, { 'Set-Cookie': verdict.cookie, Location: verdict.redirect, 'Cache-Control': 'no-store' });
+    res.end();
+    return false;
+  }
+  throw httpError(401, 'Нужна ссылка с ключом: её показывает приложение на компьютере (в терминале и в настройках адреса).');
+}
+
+function sendError(res, url, status, message) {
+  if (url.pathname.startsWith('/api/')) return sendJson(res, status, { error: message });
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  const safe = message.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TopShop</title><body style="font:16px/1.5 system-ui,sans-serif;padding:24px;max-width:480px;margin:auto">
+<h1 style="font-size:20px">🛒 TopShop</h1><p>${safe}</p></body>`);
 }
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   try {
     checkOrigin(req);
+    if (!(await checkAccess(req, res, url))) return;
     const route = routes[`${req.method} ${url.pathname}`];
     if (route) return await route(req, res, url);
     if (req.method === 'GET' && !url.pathname.startsWith('/api/')) return await serveStatic(res, url.pathname);
     throw httpError(404, 'Not found');
   } catch (e) {
     if (!e.status) console.error(e);
-    sendJson(res, e.status ?? 500, { error: e.status ? e.message : `Внутренняя ошибка: ${e.message}` });
+    sendError(res, url, e.status ?? 500, e.status ? e.message : `Внутренняя ошибка: ${e.message}`);
   }
 });
 
-server.listen(PORT, HOST, () => {
+server.listen(PORT, HOST, async () => {
   console.log(`TopShop запущен: http://localhost:${PORT}`);
+  if (LAN) {
+    const links = await phoneLinks();
+    console.log(
+      links.length
+        ? `С телефона в той же Wi-Fi сети откройте:\n${links.map((l) => `  ${l}`).join('\n')}\n(ссылка с ключом — не пересылайте её чужим)`
+        : 'Компьютер не подключён к локальной сети: открыть с телефона не получится.',
+    );
+  }
 });
