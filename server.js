@@ -213,10 +213,17 @@ const server = createServer(async (req, res) => {
   }
 });
 
+server.on('error', (e) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  console.error(`Порт ${PORT} занят: TopShop уже запущен — в другом терминале или в фоне (остановить фоновый: npm run background:stop).`);
+  process.exit(1);
+});
+
 server.listen(PORT, HOST, async () => {
   console.log(`TopShop запущен: http://localhost:${PORT}`);
   if (!LAN) return;
-  console.log(phoneHelp(await phoneLinks()));
+  // links with the key go to the terminal only, not to the log of npm run background
+  console.log(process.stdout.isTTY ? phoneHelp(await phoneLinks()) : 'Ссылка и QR-код для телефона — в настройках TopShop на этом компьютере.');
   stayAwake();
 });
 
@@ -233,7 +240,7 @@ function phoneHelp(links) {
   if (!links.some((l) => l.via === 'tailscale')) {
     lines.push('Чтобы открывать не только дома, включите Tailscale на компьютере и на телефоне и перезапустите приложение.');
   }
-  if (process.stdout.isTTY) lines.push('Или наведите камеру телефона на код:', qrText(links[0].url));
+  lines.push('Или наведите камеру телефона на код:', qrText(links[0].url));
   lines.push('(в ссылках ключ — не пересылайте их чужим)');
   return lines.join('\n');
 }
