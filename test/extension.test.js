@@ -11,14 +11,24 @@ const botCheck = () => new Response('<html><script src="/challenge.js"></script>
 
 const FROM_APP = { id: 'topshop', tab: { id: 1 }, origin: 'http://localhost:3030' };
 
-// sites(url, { inTab }) answers the extension's requests
-function loadBackground(sites) {
+// sites(url, { inTab }) answers the extension's requests to the shops, app(url, init) those to
+// the TopShop app on this computer (by default it is not running)
+const appNotRunning = async () => {
+  throw new TypeError('Failed to fetch');
+};
+
+function loadBackground(sites, app = appNotRunning) {
   let onMessage;
   let inTab = false;
   const calls = [];
   const session = new Map();
   const chrome = {
-    runtime: { id: 'topshop', onMessage: { addListener: (fn) => (onMessage = fn) } },
+    runtime: {
+      id: 'topshop',
+      onMessage: { addListener: (fn) => (onMessage = fn) },
+      onStartup: { addListener() {} },
+      getPlatformInfo: async () => ({ os: 'mac' }),
+    },
     storage: {
       session: {
         get: async (key) => (session.has(key) ? { [key]: session.get(key) } : {}),
@@ -43,13 +53,25 @@ function loadBackground(sites) {
       },
     },
   };
-  const fetch = async (url) => {
+  const fetch = async (url, init) => {
+    if (String(url).startsWith('http://127.0.0.1:3030/')) return app(String(url), init);
     calls.push({ url: String(url), inTab });
     return sites(String(url), { inTab });
   };
   // short waits (between tries) pass at once; the long guard timers stay real
   const quickTimeout = (fn, ms) => setTimeout(fn, ms >= 10000 ? ms : 0);
-  vm.runInNewContext(SOURCE, { chrome, fetch, URL, URLSearchParams, setTimeout: quickTimeout, clearTimeout });
+  // the timer that keeps the extension awake must not keep the tests running
+  const looseInterval = (fn, ms) => setInterval(fn, ms).unref();
+  vm.runInNewContext(SOURCE, {
+    chrome,
+    fetch,
+    URL,
+    URLSearchParams,
+    setTimeout: quickTimeout,
+    clearTimeout,
+    setInterval: looseInterval,
+    clearInterval,
+  });
   // Chrome passes messages as JSON, which also gives them this realm's Object prototype
   const ask = (msg, sender = FROM_APP) =>
     new Promise((resolve) => onMessage(msg, sender, (res) => resolve(JSON.parse(JSON.stringify(res)))));
@@ -132,4 +154,36 @@ test('a check the browser does not pass by itself is reported after a few tries'
   assert.equal(res.ok, false);
   assert.match(res.error, /^5ka\.ru просит пройти проверку/);
   assert.equal(calls.length, 1 + 4); // straight, then 4 times from the tab
+});
+
+test('takes the searches of other devices from the app and brings back the answers', async () => {
+  const jobs = [
+    { id: '1', op: 'search', chain: 'pyaterochka', q: 'молоко', lat: 55.75, lon: 37.62 },
+    { id: '2', op: 'search', chain: 'lenta', q: 'молоко', lat: 55.75, lon: 37.62 },
+  ];
+  const answers = [];
+  let allAnswered;
+  const answered = new Promise((resolve) => (allAnswered = resolve));
+  loadBackground(fiveka, async (url, init) => {
+    if (url.endsWith('/api/bridge/next')) return jobs.length ? json(jobs.shift()) : new Promise(() => {}); // then waits, as the app does
+    assert.equal(init.headers['Content-Type'], 'text/plain');
+    answers.push(JSON.parse(init.body));
+    if (answers.length === 2) allAnswered();
+    return json({ taken: true });
+  });
+  await answered;
+  const byId = Object.fromEntries(answers.map((a) => [a.id, a]));
+  assert.equal(byId[1].ok, true, byId[1].error);
+  assert.equal(byId[1].data.products[0].name, 'Молоко сгущённое');
+  assert.deepEqual(byId[2], { id: '2', ok: false, error: 'неизвестная сеть' });
+});
+
+test('does not keep asking something on the port that is not the TopShop app', async () => {
+  let asked = 0;
+  loadBackground(fiveka, async () => {
+    asked++;
+    return new Response(null, { status: 204 });
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(asked, 1);
 });

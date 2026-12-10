@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { qrText } from './public/qr.js';
 import { accessKey, addressKind, fromThisComputer, gate, isAllowedHost, lanAddresses } from './src/access.js';
 import { getContext, magnitNearby, placeOf, setLocation, setMagnitStore } from './src/context.js';
+import { relay } from './src/relay.js';
 import { geocode } from './src/geo.js';
 import { searchAll, searchStore } from './src/search.js';
 import { STORES } from './src/stores/index.js';
@@ -58,6 +59,8 @@ function publicSettings(ctx) {
     location: ctx.location,
     stores: ctx.stores,
     errors: ctx.errors,
+    // Chrome with the extension runs on this computer: Пятёрочка and Перекрёсток work for the phone, too
+    relay: relay.ready(),
     chains: STORES.map((s) => ({
       id: s.id,
       name: s.name,
@@ -121,6 +124,16 @@ const routes = {
     const local = fromThisComputer(req.socket.remoteAddress, req.headers.host);
     sendJson(res, 200, { lan: LAN, links: local ? await phoneLinks() : [] });
   },
+  // the extension in Chrome on this computer takes the searches of other devices here…
+  'GET /api/bridge/next': async (req, res) => {
+    thisComputerOnly(req);
+    relay.next(req, res);
+  },
+  // …and brings back what it found
+  'POST /api/bridge/result': async (req, res) => {
+    thisComputerOnly(req);
+    sendJson(res, 200, { taken: relay.done(await readJsonBody(req, 512 * 1024)) });
+  },
   // the version of the Chrome extension in this folder, and the folder itself (on this computer only)
   'GET /api/extension': async (req, res) => {
     const manifest = JSON.parse(await readFile(join(EXTENSION_DIR, 'manifest.json'), 'utf8'));
@@ -145,10 +158,17 @@ async function serveStatic(res, pathname) {
 
 // Only answer pages served from this app (blocks other sites in your browser
 // from calling the local API, and DNS-rebinding tricks).
-function checkOrigin(req) {
+function checkOrigin(req, url) {
   if (!isAllowedHost(req.headers.host, LAN)) throw httpError(403, 'Forbidden host');
   const origin = req.headers.origin;
-  if (req.method !== 'GET' && origin && new URL(origin).host !== req.headers.host) throw httpError(403, 'Forbidden origin');
+  if (req.method === 'GET' || !origin) return;
+  // the extension brings its answers from its own origin
+  if (url.pathname.startsWith('/api/bridge/') && origin.startsWith('chrome-extension://')) return;
+  if (URL.parse(origin)?.host !== req.headers.host) throw httpError(403, 'Forbidden origin');
+}
+
+function thisComputerOnly(req) {
+  if (!fromThisComputer(req.socket.remoteAddress, req.headers.host)) throw httpError(403, 'Только с этого компьютера');
 }
 
 // Other devices get in with the secret link once, then by cookie.
@@ -181,7 +201,7 @@ function sendError(res, url, status, message) {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   try {
-    checkOrigin(req);
+    checkOrigin(req, url);
     if (!(await checkAccess(req, res, url))) return;
     const route = routes[`${req.method} ${url.pathname}`];
     if (route) return await route(req, res, url);

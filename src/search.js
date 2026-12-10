@@ -3,6 +3,7 @@
 import { getContext, placeOf } from './context.js';
 import { TtlCache, withTimeout } from './http.js';
 import { makeMatcher, primaryFallback } from './match.js';
+import { relay } from './relay.js';
 import { STORES } from './stores/index.js';
 import { comparableGroup, parseAmount, unitPrice } from './units.js';
 
@@ -27,7 +28,7 @@ function enrich(item, store, matcher) {
 async function runStore(store, query, ctx, matcher, ext) {
   const meta = { id: store.id, name: store.name, color: store.color };
   if (store.unavailable) return { ...meta, status: 'unavailable', message: store.unavailable, items: [] };
-  if (store.bridge) return runBridge(store, meta, matcher, ext);
+  if (store.bridge) return runBridge(store, meta, matcher, ext ?? (await viaRelay(store, query, ctx)));
 
   const shop = store.shopLabel?.(ctx) ?? null;
   const place = placeOf(ctx.stores?.[store.id], ctx.location);
@@ -49,9 +50,21 @@ async function runStore(store, query, ctx, matcher, ext) {
   }
 }
 
-// Chains the app cannot ask itself (Пятёрочка, Перекрёсток): the page gets their answer
-// from the browser extension and hands it over as `ext` = { store, products } or { error }.
-export const BRIDGE_NEEDED = 'цены приходят через расширение TopShop для Chrome на компьютере';
+// Chains the app cannot ask itself (Пятёрочка, Перекрёсток): the page on this computer gets
+// their answer from the browser extension and hands it over as `ext` = { store, products } or
+// { error }. For other devices (the phone) the app asks the extension itself, see relay.js.
+export const BRIDGE_NEEDED = 'цены приходят через расширение TopShop в Chrome на компьютере';
+
+async function viaRelay(store, query, ctx) {
+  if (!ctx?.location || !relay.ready()) return null;
+  const { lat, lon } = ctx.location;
+  const key = `${store.id}|${lat},${lon}|${query.toLowerCase()}`;
+  try {
+    return await cache.wrap(key, () => relay.search({ chain: store.id, q: query, lat, lon }));
+  } catch (e) {
+    return { error: e.message };
+  }
+}
 
 function runBridge(store, meta, matcher, ext) {
   if (!ext || typeof ext !== 'object') return { ...meta, status: 'bridge', message: BRIDGE_NEEDED, items: [] };
@@ -101,7 +114,8 @@ export async function searchAll(query, { external } = {}) {
 export async function searchStore(storeId, query, ext) {
   const store = STORES.find((s) => s.id === storeId);
   if (!store) return null;
-  const ctx = store.bridge ? null : await getContext();
+  // the extension's chains need the address only when the app asks the extension itself
+  const ctx = store.bridge && (ext || !relay.ready()) ? null : await getContext();
   const { items, ...meta } = await runStore(store, query, ctx, makeMatcher(query), ext);
   return { store: { ...meta, count: items.length }, items };
 }

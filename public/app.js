@@ -177,16 +177,20 @@ function whereLine(i) {
   return `<div class="item__stock">В магазине ${mapLink(place, `📍 ${esc(place.address ?? 'на карте')}`)}${km}</div>`;
 }
 
+// Пятёрочка and Перекрёсток answer through the TopShop extension: the one in this Chrome, or,
+// on the phone, the one in Chrome on the computer the app runs on (the app asks it).
+const bridgeReady = () => Boolean(state.extension || state.settings?.relay);
+
 // Chains without a card: those that need the extension, and those whose prices we cannot get.
 function renderChainNotes(chains) {
   const notes = [];
   const bridged = chains.filter((c) => c.bridge);
-  if (bridged.length && !state.extension) {
+  if (bridged.length && !bridgeReady()) {
     const names = bridged.map((c) => esc(c.name)).join(' и ');
     notes.push(
       onThisComputer
         ? `<p>${names} — через расширение для Chrome. <button type="button" class="link-btn" data-open-settings="extension">Как подключить</button></p>`
-        : `<p>${names} — только на компьютере, в Chrome с расширением TopShop.</p>`,
+        : `<p>${names} — когда на компьютере запущен Chrome с расширением TopShop.</p>`,
     );
   }
   const blocked = chains.filter((c) => c.unavailable);
@@ -223,7 +227,7 @@ function renderStores() {
   renderChainNotes(chains);
 
   box.innerHTML = chains
-    .filter((c) => !c.unavailable && (!c.bridge || state.extension))
+    .filter((c) => !c.unavailable && (!c.bridge || bridgeReady()))
     .map((c) => {
       const r = byId[c.id];
       const shop = r?.shop ?? c.shop;
@@ -370,7 +374,7 @@ function renderResults() {
       : esc(i.name);
     return `<div class="${cls}">
       ${thumb(i)}
-      <div class="item__body"><div class="item__name">${name}</div><div class="item__meta">${itemTags(i)}</div>${stockLine(i)}</div>
+      <div class="item__body"><div class="item__name">${name}</div><div class="item__meta">${itemTags(i)}</div>${whereLine(i)}</div>
       ${priceBlock(i)}
     </div>`;
   });
@@ -457,7 +461,7 @@ function onExtension() {
   if (dialog.open) loadExtensionInfo();
   if (!state.data || state.error) return;
   const chains = (state.settings?.chains ?? []).filter(
-    (c) => c.bridge && !state.pending.has(c.id) && !state.data.stores.some((s) => s.id === c.id),
+    (c) => c.bridge && !state.pending.has(c.id) && !state.data.stores.some((s) => s.id === c.id && s.status !== 'bridge'),
   );
   if (chains.length) searchChains(searchSeq, state.lastQuery, chains);
 }
@@ -476,11 +480,13 @@ function runSearch(q) {
   state.data = { query: q, stores: [], items: [], tookMs: 0, started: performance.now() };
   state.pending = new Set();
   $('#q').value = q;
+  syncClear();
   history.replaceState(null, '', `?q=${encodeURIComponent(q)}`);
   const recent = [q, ...JSON.parse(localStorage.getItem('recent') || '[]').filter((x) => x !== q)].slice(0, 8);
   localStorage.setItem('recent', JSON.stringify(recent));
   renderRecent();
-  const chains = (state.settings?.chains ?? []).filter((c) => !c.unavailable && (!c.bridge || state.extension));
+  // without the extension here the app asks the one on the computer, or says it is not there
+  const chains = (state.settings?.chains ?? []).filter((c) => !c.unavailable);
   searchChains(seq, q, chains);
 }
 
@@ -495,15 +501,19 @@ async function searchChains(seq, q, chains) {
     chains.map(async (c) => {
       let result;
       try {
-        result = c.bridge
-          ? await searchViaExtension(c, q)
-          : await api(`/api/search/store?store=${encodeURIComponent(c.id)}&q=${encodeURIComponent(q)}`);
+        result =
+          c.bridge && state.extension
+            ? await searchViaExtension(c, q)
+            : await api(`/api/search/store?store=${encodeURIComponent(c.id)}&q=${encodeURIComponent(q)}`);
+        // the extension here said hello while the app was looking for one on the computer
+        if (c.bridge && state.extension && result.store?.status === 'bridge' && seq === searchSeq) result = await searchViaExtension(c, q);
       } catch (e) {
         failed++;
         lastError = e;
         result = { store: { id: c.id, name: c.name, color: c.color, status: 'error', message: e.message, count: 0 }, items: [] };
       }
       if (seq !== searchSeq) return;
+      if (c.bridge && !state.extension && state.settings) state.settings.relay = result.store.status !== 'bridge';
       state.data.stores = [...state.data.stores.filter((s) => s.id !== c.id), result.store];
       state.data.items = [...state.data.items.filter((i) => i.storeId !== c.id), ...result.items];
       state.data.tookMs = performance.now() - state.data.started;
@@ -539,7 +549,11 @@ function renderSettingsInfo() {
       const shop = c.bridge
         ? state.extension
           ? 'магазин по вашему адресу подбирает расширение'
-          : 'нужно расширение для Chrome (ниже)'
+          : state.settings.relay
+            ? 'через расширение в Chrome на компьютере'
+            : onThisComputer
+              ? 'нужно расширение для Chrome (ниже)'
+              : 'нужен Chrome с расширением на компьютере'
         : (c.shop ?? '');
       const km = Number.isFinite(c.place?.distanceKm) ? `${distanceText(c.place.distanceKm)}, ` : '';
       return `<div><b>${esc(c.name)}</b> — <span class="muted">${esc(shop)}</span>${c.place ? ` · ${km}${mapLink(c.place, 'на карте')}` : ''}</div>`;
@@ -615,12 +629,16 @@ async function loadExtensionInfo() {
   const latest = state.extensionInfo?.version;
   if (state.extension) {
     const outdated = latest && state.extension.version && latest !== state.extension.version;
-    box.innerHTML = `<p>✅ Расширение подключено: цены Пятёрочки и Перекрёстка приходят из вашего Chrome.</p>
+    box.innerHTML = `<p>✅ Расширение подключено: цены Пятёрочки и Перекрёстка приходят из вашего Chrome${
+      state.settings?.relay ? ', и на телефон тоже, пока Chrome запущен' : ''
+    }.</p>
       ${outdated ? `<p class="muted">Есть новая версия (${esc(latest)}): на странице <code>chrome://extensions</code> нажмите ↻ у «TopShop» и обновите эту страницу.</p>` : ''}`;
     return;
   }
   if (!onThisComputer) {
-    box.innerHTML = '<p class="muted">Работает только на компьютере, в Chrome с расширением TopShop.</p>';
+    box.innerHTML = state.settings?.relay
+      ? '<p>✅ Цены Пятёрочки и Перекрёстка приходят через Chrome на компьютере.</p>'
+      : '<p class="muted">Их цены приходят через Chrome с расширением TopShop на компьютере. Сейчас он не отвечает: запустите Chrome на компьютере.</p>';
     return;
   }
   const dir = state.extensionInfo?.dir;
@@ -735,6 +753,17 @@ dialog.addEventListener('click', async (e) => {
 $('#searchForm').addEventListener('submit', (e) => {
   e.preventDefault();
   runSearch($('#q').value);
+});
+
+// × in the search field: phones do not draw one of their own
+function syncClear() {
+  $('#clearQ').hidden = !$('#q').value;
+}
+$('#q').addEventListener('input', syncClear);
+$('#clearQ').addEventListener('click', () => {
+  $('#q').value = '';
+  syncClear();
+  $('#q').focus();
 });
 
 document.addEventListener('click', (e) => {

@@ -29,7 +29,10 @@
     </div>
 
     <form id="searchForm" class="search" role="search" autocomplete="off">
-      <input id="q" name="q" type="search" placeholder="Что купить? Например: молоко 2,5%" maxlength="80" required autofocus>
+      <div class="search__field">
+        <input id="q" name="q" type="search" placeholder="Что купить? Например: молоко 2,5%" maxlength="80" required autofocus>
+        <button id="clearQ" class="search__clear" type="button" aria-label="Стереть" hidden><span aria-hidden="true">×</span></button>
+      </div>
       <button class="btn" type="submit">Найти</button>
     </form>
     <div id="recent" class="chips"></div>

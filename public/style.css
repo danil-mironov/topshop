@@ -73,7 +73,20 @@ select { height: 34px; padding: 0 8px; margin-left: 6px; }
 
 /* search */
 .search { display: flex; gap: 8px; margin-top: 20px; }
-.search input { font-size: 17px; height: 52px; }
+.search input { font-size: 17px; height: 52px; padding-right: 46px; }
+.search__field { position: relative; flex: 1; min-width: 0; }
+.search__field input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; } /* ours instead */
+.search__clear {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+  display: grid; place-items: center; width: 44px; height: 44px;
+  padding: 0; border: 0; background: none; cursor: pointer;
+}
+.search__clear[hidden] { display: none; }
+.search__clear span {
+  display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  background: #b9bfc8; color: #fff; font-size: 17px; line-height: 1;
+}
+.search__clear:hover span { background: #8e95a0; }
 .search .btn { height: 52px; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; min-height: 4px; }

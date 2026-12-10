@@ -2,6 +2,8 @@
 // bot check instead of prices, so the TopShop app on this computer asks this extension,
 // and the extension asks the sites from your own Chrome, the way their pages do.
 // It can make only the two catalog requests below: find the store for an address, search it.
+// Searches come from the TopShop page in this Chrome, and from your other devices (the phone)
+// through the app, which keeps them for this extension (see "relay" at the end).
 
 const CHAINS = {
   pyaterochka: { api: 'https://5d.5ka.ru/api', site: 'https://5ka.ru/' },
@@ -9,6 +11,7 @@ const CHAINS = {
 };
 // only the TopShop page on this computer may ask (see "matches" in manifest.json)
 const APP_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):3030$/;
+const APP = 'http://127.0.0.1:3030';
 // what the app needs from each product; the rest of the answer stays here
 const PRODUCT_FIELDS = ['plu', 'name', 'prices', 'package_quantity', 'uom', 'is_available', 'price_unit_label'];
 const STORE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -32,6 +35,11 @@ async function handle(msg, sender) {
   if (sender.id !== chrome.runtime.id || !sender.tab || !APP_ORIGIN.test(sender.origin ?? '')) {
     throw new Error('запрос не от страницы TopShop');
   }
+  return search(msg);
+}
+
+// One search: the chain's store that serves the address, and what it has.
+async function search(msg) {
   if (msg?.op !== 'search') throw new Error('неизвестная команда');
   const chain = CHAINS[msg.chain];
   if (!chain) throw new Error('неизвестная сеть');
@@ -137,6 +145,7 @@ async function keepOurTab(tabId) {
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === 'relay') return relay();
   if (!alarm.name.startsWith('close:')) return;
   const tabId = Number(alarm.name.slice('close:'.length));
   const { ourTabs = [] } = await chrome.storage.session.get('ourTabs');
@@ -169,3 +178,49 @@ function waitLoaded(tabId, timeoutMs = 25000) {
     );
   });
 }
+
+/* Searches of your other devices, such as the phone, which has no extension. The TopShop app
+   on this computer keeps them for this extension: it waits for them in a request to the app,
+   searches from this Chrome and brings the answers back. While the app runs, it keeps waiting;
+   when the app is not running, it looks again every half a minute. */
+
+let relaying = false;
+
+async function relay() {
+  if (relaying) return;
+  relaying = true;
+  // a call to Chrome now and then keeps it from stopping this script while it waits
+  const keepAwake = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+  try {
+    for (;;) {
+      const asked = Date.now();
+      const res = await fetch(`${APP}/api/bridge/next`, { cache: 'no-store' });
+      if (res.status === 204 && Date.now() - asked > 1000) continue; // nothing for a while: wait again
+      if (res.status !== 200) break; // not the TopShop app
+      answer(await res.json()); // not awaited: the next search may come meanwhile
+    }
+  } catch {
+    // the app is not running
+  } finally {
+    clearInterval(keepAwake);
+    relaying = false;
+  }
+}
+
+async function answer(job) {
+  let reply;
+  try {
+    reply = { id: job?.id, ok: true, data: await search(job) };
+  } catch (e) {
+    reply = { id: job?.id, ok: false, error: e.message };
+  }
+  await fetch(`${APP}/api/bridge/result`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' }, // a simple request, without a preflight
+    body: JSON.stringify(reply),
+  }).catch(() => {});
+}
+
+chrome.alarms.create('relay', { periodInMinutes: 0.5 });
+chrome.runtime.onStartup.addListener(relay);
+relay();
