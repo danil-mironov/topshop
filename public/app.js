@@ -180,6 +180,9 @@ function whereLine(i) {
 // Пятёрочка and Перекрёсток answer through the TopShop extension: the one in this Chrome, or,
 // on the phone, the one in Chrome on the computer the app runs on (the app asks it).
 const bridgeReady = () => Boolean(state.extension || state.settings?.relay);
+// The extension knows the app only at this port (see extension/manifest.json): another copy of
+// the app on this computer, on another port, has neither the extension nor the phone's searches.
+const EXTENSION_PORT = '3030';
 
 // Chains without a card: those that need the extension, and those whose prices we cannot get.
 function renderChainNotes(chains) {
@@ -187,10 +190,13 @@ function renderChainNotes(chains) {
   const bridged = chains.filter((c) => c.bridge);
   if (bridged.length && !bridgeReady()) {
     const names = bridged.map((c) => esc(c.name)).join(' и ');
+    const usual = `http://localhost:${EXTENSION_PORT}/${location.search}`;
     notes.push(
-      onThisComputer
-        ? `<p>${names} — через расширение для Chrome. <button type="button" class="link-btn" data-open-settings="extension">Как подключить</button></p>`
-        : `<p>${names} — когда на компьютере запущен Chrome с расширением TopShop.</p>`,
+      !onThisComputer
+        ? `<p>${names} — когда на компьютере запущен Chrome с расширением TopShop.</p>`
+        : location.port !== EXTENSION_PORT
+          ? `<p>${names} — только в TopShop по адресу <a href="${esc(usual)}">localhost:${EXTENSION_PORT}</a>: расширение работает с ним, а не с этой копией приложения.</p>`
+          : `<p>${names} — через расширение для Chrome. <button type="button" class="link-btn" data-open-settings="extension">Как подключить</button></p>`,
     );
   }
   const blocked = chains.filter((c) => c.unavailable);
