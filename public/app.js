@@ -1,4 +1,5 @@
 import { qrSvg } from '/qr.js';
+import { MODES, planTrip, routeUrl } from '/trip.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -56,6 +57,8 @@ const state = {
   onlyPrimary: localStorage.getItem('onlyPrimary') !== '0',
   onlyStock: localStorage.getItem('onlyStock') !== '0',
   only: null, // the store picked on its card: the list shows only its products
+  cart: [], // products put in the cart, as the app's server keeps them (the same on the phone)
+  cartError: null,
 };
 
 async function api(path, options = {}) {
@@ -309,6 +312,7 @@ function renderBest(items) {
     <div class="best__price">
       <b>${rub(top.price)}</b>
       <span class="muted">${top.oldPrice ? `<s>${rub(top.oldPrice)}</s>${top.unitPrice ? ' · ' : ''}` : ''}${unitText(top.unitPrice)}</span>
+      <div class="best__buy">${buyControl(top)}</div>
     </div>
     ${extra ? `<div class="best__extra muted">${extra}</div>` : ''}`;
   return top;
@@ -384,7 +388,7 @@ function renderResults() {
     return `<div class="${cls}">
       ${thumb(i)}
       <div class="item__body"><div class="item__name">${name}</div><div class="item__meta">${itemTags(i)}</div>${whereLine(i)}</div>
-      ${priceBlock(i)}
+      <div class="item__side">${priceBlock(i)}${buyControl(i)}</div>
     </div>`;
   });
 
@@ -413,6 +417,7 @@ function renderLocation() {
 
 function render() {
   renderLocation();
+  renderCartButton();
   renderStores();
   renderResults();
 }
@@ -547,6 +552,7 @@ async function searchChains(seq, q, chains) {
 async function loadSettings() {
   state.settings = await api('/api/settings');
   render();
+  renderCart(); // the route starts from home
 }
 
 /* ---------- settings dialog ---------- */
@@ -730,10 +736,7 @@ $('#geoBtn').addEventListener('click', () => {
 dialog.addEventListener('click', async (e) => {
   if (e.target.closest('[data-close]')) return dialog.close();
   if (e.target === dialog) {
-    // a click on the dimmed backdrop closes the dialog; a click on its own padding does not
-    const r = dialog.getBoundingClientRect();
-    const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-    if (!inside) dialog.close();
+    if (outside(dialog, e)) dialog.close();
     return;
   }
   const copy = e.target.closest('[data-copy]');
@@ -764,6 +767,234 @@ dialog.addEventListener('click', async (e) => {
   }
 });
 
+/* ---------- the cart ---------- */
+// Products picked in particular shops. The app's server keeps the cart, so the computer and the
+// phone see the same one. A change shows at once; the changes go to the server one by one.
+
+const cartDialog = $('#cart');
+const inCart = (id) => state.cart.find((i) => i.id === id);
+
+// What goes into the cart with a product: its price now and the shop to buy it in.
+function cartEntry(i) {
+  const store = state.data?.stores.find((s) => s.id === i.storeId);
+  const chain = state.settings?.chains.find((c) => c.id === i.storeId);
+  const stock = i.stock && !i.stock.none ? i.stock : null; // Fix Price: the nearest shop that has it
+  return {
+    id: i.id,
+    storeId: i.storeId,
+    storeName: i.storeName,
+    name: i.name,
+    price: i.price,
+    oldPrice: i.oldPrice ?? null,
+    cardPrice: Boolean(i.cardPrice),
+    unitPrice: i.unitPrice ?? null,
+    size: i.size ?? null,
+    image: i.image ?? null,
+    url: i.url ?? null,
+    place: stock
+      ? { address: stock.address, lat: stock.lat, lon: stock.lon, distanceKm: stock.distanceKm }
+      : (store?.place ?? chain?.place ?? null),
+    shop: stock ? null : (store?.shop ?? chain?.shop ?? null),
+    qty: 1,
+  };
+}
+
+function stepper(item, plus = `data-cart-qty="${item.qty + 1}" data-id="${esc(item.id)}"`) {
+  return `<span class="qty" role="group" aria-label="В корзине: ${item.qty}">
+    <button type="button" data-cart-qty="${item.qty - 1}" data-id="${esc(item.id)}" title="${item.qty > 1 ? 'Меньше' : 'Убрать из корзины'}">−</button>
+    <span>${item.qty}</span>
+    <button type="button" ${plus} title="Больше"${item.qty >= 99 ? ' disabled' : ''}>+</button>
+  </span>`;
+}
+
+// In the search results "+" puts the product in once more, at the price it has now.
+function buyControl(i) {
+  const had = inCart(i.id);
+  return had ? stepper(had, `data-buy="${esc(i.id)}"`) : `<button type="button" class="buy" data-buy="${esc(i.id)}">В корзину</button>`;
+}
+
+function renderCartButton() {
+  const n = state.cart.length;
+  $('#cartCount').hidden = !n;
+  $('#cartCount').textContent = String(n);
+  $('#cartBtn').setAttribute('aria-label', n ? `Корзина: ${n} ${plural(n, 'товар', 'товара', 'товаров')}` : 'Корзина');
+}
+
+let cartQueue = Promise.resolve();
+let cartWaiting = 0; // changes the server has not answered yet
+
+function showCart() {
+  render();
+  renderCart();
+}
+
+// `guess` shows the change at once; the server's answer to the last change is what stays.
+function changeCart(path, body, guess) {
+  state.cart = guess(state.cart.map((i) => ({ ...i })));
+  state.cartError = null;
+  showCart();
+  cartWaiting++;
+  cartQueue = cartQueue.then(async () => {
+    let answer = null;
+    try {
+      answer = await api(path, { method: 'POST', body: JSON.stringify(body) });
+    } catch (e) {
+      state.cartError = `Корзина не сохранилась: ${e.message}`;
+    }
+    if (--cartWaiting) return;
+    if (answer) state.cart = answer.items;
+    else await loadCart();
+    showCart();
+  });
+}
+
+async function loadCart() {
+  try {
+    const { items } = await api('/api/cart');
+    if (!cartWaiting) state.cart = items;
+  } catch (e) {
+    state.cartError = `Корзина не загрузилась: ${e.message}`;
+  }
+  showCart();
+}
+
+function putInCart(id) {
+  const item = state.data?.items.find((i) => i.id === id);
+  if (!item) return;
+  const entry = cartEntry(item);
+  changeCart('/api/cart/add', entry, (cart) => {
+    const same = cart.find((i) => i.id === id);
+    if (same) Object.assign(same, entry, { qty: Math.min(99, same.qty + 1), done: false });
+    else cart.push({ ...entry, done: false, addedAt: Date.now() });
+    return cart;
+  });
+}
+
+function setQty(id, qty) {
+  changeCart('/api/cart/update', { id, qty }, (cart) =>
+    qty > 0 ? cart.map((i) => (i.id === id ? { ...i, qty } : i)) : cart.filter((i) => i.id !== id),
+  );
+}
+
+function cartRow(i) {
+  const link = safeUrl(i.url);
+  const name = link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(i.name)}</a>` : esc(i.name);
+  const price = i.qty > 1 ? `${rub(i.price)} × ${i.qty} = <b>${rub(i.price * i.qty)}</b>` : `<b>${rub(i.price)}</b>`;
+  return `<li class="cart-item${i.done ? ' cart-item--done' : ''}">
+    <input type="checkbox" class="cart-item__check" data-cart-done="${esc(i.id)}"${i.done ? ' checked' : ''} title="Уже взял" aria-label="Уже взял: ${esc(i.name)}">
+    ${thumb(i)}
+    <div class="cart-item__body">
+      <div class="cart-item__name">${name}</div>
+      <div class="cart-item__price">${i.size ? `<span class="muted">${esc(i.size)}</span> · ` : ''}${price}${i.cardPrice ? ' <span class="tag tag--promo">по карте</span>' : ''}</div>
+    </div>
+    ${stepper(i)}
+  </li>`;
+}
+
+// One shop (a number on the route), or a chain that needs no walk: delivery, prices of the city.
+function cartShop(g, n) {
+  const p = g.place;
+  const km = Number.isFinite(p?.distanceKm) ? ` <span class="muted">· ${distanceText(p.distanceKm)}</span>` : '';
+  const where = p
+    ? `${mapLink(p, `📍 ${esc(g.shop ?? p.address ?? 'на карте')}`)}${km}`
+    : `<span class="muted">${esc(g.shop ?? 'магазин не известен')}</span>`;
+  return `<section class="cart-shop">
+    <div class="cart-shop__head">
+      ${n ? `<span class="cart-shop__n" title="${n}-й на маршруте">${n}</span>` : ''}
+      <span class="store__dot" style="background:${esc(chainColor(g.storeId))}"></span>
+      <b class="cart-shop__name">${esc(g.storeName)}</b>
+      <span class="cart-shop__sum">${rub(g.total)}</span>
+    </div>
+    <div class="cart-shop__where">${where}</div>
+    <ul class="cart-items">${g.items.map(cartRow).join('')}</ul>
+  </section>`;
+}
+
+let clearAsked = 0; // "Очистить корзину" asks once more before it empties the cart
+const askingToClear = () => Date.now() - clearAsked < 4000;
+
+function renderCart() {
+  if (!cartDialog.open) return;
+  const box = $('#cartBody');
+  const error = state.cartError ? `<p class="error">${esc(state.cartError)}</p>` : '';
+  if (!state.cart.length) {
+    box.innerHTML = `${error}<div class="empty"><b>Корзина пуста</b><br>
+      Нажмите «В корзину» у товара в поиске — он появится здесь вместе с магазином, где его купить.</div>`;
+    return;
+  }
+  const loc = state.settings?.location;
+  const home = loc && !loc.isDefault ? loc : null;
+  const { stops, rest, total } = planTrip(state.cart, home);
+  const n = state.cart.length;
+  const taken = state.cart.filter((i) => i.done).length;
+  const shops = stops.length ? ` · ${stops.length} ${plural(stops.length, 'магазин', 'магазина', 'магазинов')}` : '';
+  const along = stops.length === 1 ? 'до магазина' : `по ${stops.length} магазинам`;
+  const route = stops.length
+    ? `<div class="route">
+        <div class="route__title">${home ? `Маршрут из дома ${along} и обратно` : `Маршрут ${along} от того места, где вы сейчас`}</div>
+        <div class="route__modes">${MODES.map(
+          (m) => `<a class="route__mode" href="${esc(routeUrl(home, stops, m.id))}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">${m.icon}</span>${m.label}</a>`,
+        ).join('')}</div>
+      </div>`
+    : '';
+  box.innerHTML = `${error}
+    <p class="cart__sum"><b>${rub(total)}</b> · ${n} ${plural(n, 'товар', 'товара', 'товаров')}${shops}${taken ? ` · взято ${taken}` : ''}</p>
+    ${route}
+    ${stops.map((g, k) => cartShop(g, k + 1)).join('')}
+    ${rest.length ? `<h3>Не в маршруте</h3>${rest.map((g) => cartShop(g, 0)).join('')}` : ''}
+    <div class="cart__actions">
+      ${taken ? `<button type="button" class="link-btn" data-cart-clear="done">Убрать отмеченные (${taken})</button>` : ''}
+      <button type="button" class="link-btn link-btn--danger" data-cart-clear="all">${askingToClear() ? 'Точно очистить? Нажмите ещё раз' : 'Очистить корзину'}</button>
+    </div>
+    <p class="cart__note muted">Цены — те, что были, когда товар попал в корзину. Галочкой отмечайте, что уже взяли:
+      корзина одна на компьютере и на телефоне.</p>`;
+}
+
+function openCart() {
+  state.cartError = null;
+  cartDialog.showModal();
+  renderCart();
+  loadCart(); // it may have changed on the phone
+}
+
+// a click on the dimmed backdrop closes a dialog; a click on its own padding does not
+function outside(el, e) {
+  const r = el.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+}
+
+$('#cartBtn').addEventListener('click', openCart);
+
+cartDialog.addEventListener('click', (e) => {
+  if (e.target.closest('[data-close]') || (e.target === cartDialog && outside(cartDialog, e))) return cartDialog.close();
+  const clear = e.target.closest('[data-cart-clear]');
+  if (!clear) return;
+  if (clear.dataset.cartClear === 'done') {
+    changeCart('/api/cart/clear', { done: true }, (cart) => cart.filter((i) => !i.done));
+  } else if (askingToClear()) {
+    clearAsked = 0;
+    changeCart('/api/cart/clear', {}, () => []);
+  } else {
+    clearAsked = Date.now();
+    renderCart();
+    setTimeout(renderCart, 4100);
+  }
+});
+
+// a tick: already picked up in the shop
+cartDialog.addEventListener('change', (e) => {
+  const box = e.target.closest('[data-cart-done]');
+  if (!box) return;
+  const { cartDone: id } = box.dataset;
+  const done = box.checked;
+  changeCart('/api/cart/update', { id, done }, (cart) => cart.map((i) => (i.id === id ? { ...i, done } : i)));
+});
+
+// back to the app after a while: the cart may have changed on the other device
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') loadCart();
+});
+
 /* ---------- wiring ---------- */
 
 $('#searchForm').addEventListener('submit', (e) => {
@@ -783,6 +1014,10 @@ $('#clearQ').addEventListener('click', () => {
 });
 
 document.addEventListener('click', (e) => {
+  const buy = e.target.closest('[data-buy]');
+  if (buy) return putInCart(buy.dataset.buy);
+  const qty = e.target.closest('[data-cart-qty]');
+  if (qty) return setQty(qty.dataset.id, Number(qty.dataset.cartQty));
   const chip = e.target.closest('[data-q]');
   if (chip) return runSearch(chip.dataset.q);
   const opener = e.target.closest('[data-open-settings], #locationBtn');
@@ -834,6 +1069,7 @@ localStorage.removeItem('hiddenStores'); // the old "hide this store" setting, r
 localStorage.removeItem('sort'); // the old sort setting: per kg / l was the default then
 renderRecent();
 render();
+loadCart();
 loadSettings()
   .then(() => {
     const q = new URLSearchParams(location.search).get('q');

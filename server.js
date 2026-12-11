@@ -10,10 +10,12 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { qrText } from './public/qr.js';
 import { accessKey, addressKind, fromThisComputer, gate, isAllowedHost, lanAddresses } from './src/access.js';
-import { getContext, magnitNearby, placeOf, setLocation, setMagnitStore } from './src/context.js';
+import { cart } from './src/cart.js';
+import { getContext, locate, magnitNearby, placeOf, setLocation, setMagnitStore } from './src/context.js';
 import { relay } from './src/relay.js';
 import { geocode } from './src/geo.js';
 import { searchAll, searchStore } from './src/search.js';
+import { getSettings } from './src/settings.js';
 import { STORES } from './src/stores/index.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('./public/', import.meta.url));
@@ -119,6 +121,17 @@ const routes = {
     const { code } = await readJsonBody(req);
     sendJson(res, 200, publicSettings(await setMagnitStore(code)));
   },
+  // the cart: the same on the computer and on the phone
+  'GET /api/cart': async (req, res) => sendJson(res, 200, await cart.list()),
+  'POST /api/cart/add': async (req, res) => {
+    const item = await readJsonBody(req);
+    if (!STORES.some((s) => s.id === item?.storeId && !s.unavailable)) throw httpError(400, 'Нет такой сети');
+    // Пятёрочка and Перекрёсток give only the shop's address: find it on the map for the route
+    const place = await locate(item.place, (await getSettings()).location);
+    sendJson(res, 200, await cart.add({ ...item, place }));
+  },
+  'POST /api/cart/update': async (req, res) => sendJson(res, 200, await cart.update(await readJsonBody(req))),
+  'POST /api/cart/clear': async (req, res) => sendJson(res, 200, await cart.clear(await readJsonBody(req))),
   // the links for the phone, shown only on this computer
   'GET /api/access': async (req, res) => {
     const local = fromThisComputer(req.socket.remoteAddress, req.headers.host);

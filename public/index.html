@@ -16,9 +16,14 @@
         <span class="brand__logo">🛒</span>
         <span><b>TopShop</b><small>где дешевле рядом с домом</small></span>
       </a>
-      <button id="locationBtn" class="pill" type="button" title="Изменить адрес и магазины">
-        <span aria-hidden="true">📍</span><span id="locationText">…</span>
-      </button>
+      <div class="topbar__actions">
+        <button id="cartBtn" class="pill pill--cart" type="button" title="Корзина" aria-label="Корзина">
+          <span aria-hidden="true">🧺</span><span class="pill__label">Корзина</span><span id="cartCount" class="count" hidden></span>
+        </button>
+        <button id="locationBtn" class="pill" type="button" title="Изменить адрес и магазины">
+          <span aria-hidden="true">📍</span><span id="locationText">…</span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -99,6 +104,14 @@
       <h3>Открыть на телефоне</h3>
       <div id="phoneLinks"></div>
     </section>
+  </dialog>
+
+  <dialog id="cart" class="dialog dialog--cart" aria-labelledby="cartTitle">
+    <div class="dialog__head">
+      <h2 id="cartTitle">Корзина</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Закрыть">✕</button>
+    </div>
+    <div id="cartBody"></div>
   </dialog>
 
   <script type="module" src="/app.js"></script>

@@ -2,7 +2,7 @@
 // Fix Price city, …). Every store module may export resolve(location, current) and
 // isStale(current, location); the answers are saved to settings as ctx.stores[id].
 
-import { distanceKm, reverseGeocode } from './geo.js';
+import { distanceKm, locateShop, reverseGeocode } from './geo.js';
 import { getSettings, saveSettings } from './settings.js';
 import * as magnit from './stores/magnit.js';
 import { STORES } from './stores/index.js';
@@ -47,6 +47,18 @@ export function placeOf(storeCtx, location) {
   const place = { address: storeCtx.address, lat: storeCtx.lat, lon: storeCtx.lon, distanceKm: null };
   if (Number.isFinite(location?.lat) && Number.isFinite(location?.lon)) place.distanceKm = +distanceKm(location, place).toFixed(2);
   return place;
+}
+
+// Пятёрочка and Перекрёсток name their shop by its address only. For the route round the
+// shops it is looked up on the map; a house of that number far from home is another town's.
+const SAME_TOWN_KM = 30;
+
+export async function locate(place, home) {
+  if (!place || typeof place.address !== 'string' || Number.isFinite(place.lat)) return place;
+  const spot = await locateShop(place.address).catch(() => null);
+  const km = spot ? distanceKm(home, spot) : NaN;
+  if (!(km <= SAME_TOWN_KM)) return place;
+  return { ...place, lat: spot.lat, lon: spot.lon, distanceKm: +km.toFixed(2) };
 }
 
 export async function setLocation({ lat, lon, label, city }) {
