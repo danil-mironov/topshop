@@ -1,222 +1,234 @@
-# TopShop — где дешевле рядом с домом
+# TopShop — where it's cheaper near home
 
-Локальное веб-приложение: пишете продукт («молоко», «гречка», «Monster»), а оно
-спрашивает магазины рядом с вашим адресом и показывает, где дешевле, с пересчётом цены
-на килограмм, литр или штуку.
+A local web app that compares grocery prices across Russian supermarket chains around your
+address. Type a product ("milk", "buckwheat", "Monster") and it asks the shops nearest to you,
+then shows where it is cheaper, with the price converted per kilogram, litre or piece.
 
-## Запуск
+**Highlights**
 
-Нужен Node.js 20+. Внешних зависимостей нет.
+- 9 chains behind one search: each chain is a small module, results stream in as each shop answers.
+- Fuzzy-but-strict query matching: Latin ↔ Cyrillic brands, transliteration, wrong keyboard
+  layout, shop-specific synonyms, "sugar-free" ↔ Zero / stevia.
+- Unit-price normalisation parsed from product names ("900 ml", "4×80 g", "10 pcs").
+- A shopping cart grouped by shop, with the shortest round trip from home opened in Yandex Maps.
+- A Manifest V3 Chrome extension for the chains that only answer a real browser.
+- Phone access over Wi-Fi or Tailscale with a one-time key; nothing is exposed to the internet.
+- Zero runtime dependencies: Node.js 20+ and plain HTML/JS.
+
+## Running
+
+Requires Node.js 20+. No external dependencies.
 
 ```bash
 npm start
 ```
 
-Откройте http://localhost:3030 и при первом запуске нажмите «Указать адрес»: по нему
-подбираются ближайшие магазины каждой сети.
+Open http://localhost:3030 and, on first launch, press "Set address": the nearest shop of
+every chain is picked from it.
 
-## Какие сети подключены
+## Supported chains
 
-| Сеть | Откуда цены |
+| Chain | Where prices come from |
 |---|---|
-| Магнит | API magnit.ru, цены и наличие **конкретного магазина**: по умолчанию ближайшего, в настройках можно выбрать другой |
-| Пятёрочка, Перекрёсток | через [расширение для Chrome](#пятёрочка-и-перекрёсток-расширение-для-chrome): цены доставки из магазина, который сеть подбирает для вашего адреса |
-| ВкусВилл | страница поиска vkusvill.ru, цены сайта (Москва) |
-| Яндекс Лавка | API lavka.yandex.ru, цены и наличие зоны доставки, в которую попадает адрес |
-| Fix Price | API fix-price.com: цены по городу, а для найденных товаров — ближайший магазин, где товар есть в наличии, и сколько штук там осталось |
-| METRO | API metro-cc.ru, цены онлайн-заказа ближайшего ТЦ (цена в самом ТЦ — в метке) |
-| Глобус | API globus.ru, цены на полке ближайшего гипермаркета (в пределах 50 км) |
-| ВинЛаб | API winelab.ru, цены и наличие магазина, который сайт считает ближайшим |
+| Magnit | magnit.ru API, prices and stock of a **specific store**: the nearest by default, another one can be picked in settings |
+| Pyaterochka, Perekrestok | via the [Chrome extension](#pyaterochka-and-perekrestok-chrome-extension): delivery prices from the store the chain assigns to your address |
+| VkusVill | vkusvill.ru search page, website prices (Moscow) |
+| Yandex Lavka | lavka.yandex.ru API, prices and stock of the delivery zone your address falls into |
+| Fix Price | fix-price.com API: city prices, plus, for found items, the nearest store that has the item in stock and how many are left |
+| METRO | metro-cc.ru API, online-order prices of the nearest hypermarket (the in-store price is shown as a label) |
+| Globus | globus.ru API, shelf prices of the nearest hypermarket (within 50 km) |
+| WineLab | winelab.ru API, prices and stock of the store the website considers nearest |
 
-Цен нет у сетей, которые закрыли сайты антибот-защитой или не публикуют цены: Лента, Ашан,
-Дикси, Самокат, Чижик, Азбука вкуса, SPAR, Красное&Белое, Бристоль, О’КЕЙ (доставка ушла в
-Ленту), Верный (только листовка с акциями). Приложение такую защиту не обходит и туда не
-ходит, чтобы ваш IP не попал под блокировку. Причина для каждой сети — под карточками
-магазинов, в строке «Нет цен».
+There are no prices from chains that closed their websites behind anti-bot protection or do
+not publish prices: Lenta, Auchan, Dixy, Samokat, Chizhik, Azbuka Vkusa, SPAR, Krasnoe&Beloe,
+Bristol, O'KEY (delivery moved to Lenta), Verny (promo leaflet only). The app does not bypass
+such protection and does not go there, so your IP does not get blocked. The reason for each
+chain is shown under the store cards, in the "No prices" line.
 
-Официального публичного API с ценами нет ни у одной из сетей. Приложение использует те же
-запросы, что делает сайт магазина у вас в браузере. Сети могут поменять их без
-предупреждения. Тогда карточка этой сети покажет ошибку, а остальные продолжат работать.
-Каждая сеть показывается, как только ответит: одни отвечают за секунду, Глобус — за 5–8 с.
+None of the chains has an official public price API. The app uses the same requests the
+store's website makes in your browser. Chains can change them without notice; then that
+chain's card shows an error while the others keep working. Each chain appears as soon as it
+answers: some answer within a second, Globus takes 5–8 s.
 
-## Пятёрочка и Перекрёсток: расширение для Chrome
+## Pyaterochka and Perekrestok: Chrome extension
 
-Сайты X5 отвечают только настоящему браузеру. Поэтому их спрашивает не приложение, а
-небольшое расширение в вашем Chrome — так же, как если бы вы открыли сайт сами. Оно
-передаёт странице TopShop только найденные товары.
+X5 websites only answer a real browser. So they are queried not by the app but by a small
+extension in your Chrome, exactly as if you opened the site yourself. It passes only the found
+products to the TopShop page.
 
-1. Откройте в Chrome `chrome://extensions` и включите «Режим разработчика» (справа вверху).
-2. Нажмите «Загрузить распакованное расширение» и выберите папку `extension` этого проекта
-   (полный путь с кнопкой «Скопировать» есть в настройках приложения).
-3. Обновите страницу TopShop.
+1. Open `chrome://extensions` in Chrome and turn on "Developer mode" (top right).
+2. Press "Load unpacked" and select this project's `extension` folder (the full path with a
+   "Copy" button is in the app settings).
+3. Reload the TopShop page.
 
-Что расширение умеет и чего нет:
-- Работает только со страницей `http://localhost:3030` или `http://127.0.0.1:3030`. Если
-  меняете порт, поменяйте его в `extension/manifest.json` и `extension/background.js`.
-- Делает только два запроса: «какой магазин сети обслуживает этот адрес» и «поиск товара в
-  нём». Ничего больше со страницы попросить нельзя.
-- Если запрос без вкладки сайта не прошёл, расширение повторяет его из вкладки 5ka.ru или
-  perekrestok.ru: вашей, если она открыта, или фоновой, которую само закроет через 10 минут.
-- Проверки и капчи не обходит. Если сайт попросит пройти проверку, откройте его в Chrome и
-  пройдите её сами.
-- С телефона Пятёрочка и Перекрёсток тоже работают: приложение передаёт поиск расширению в
-  Chrome на компьютере. Для этого Chrome должен быть запущен.
+What the extension does and does not do:
+- It works only with the `http://localhost:3030` or `http://127.0.0.1:3030` page. If you change
+  the port, change it in `extension/manifest.json` and `extension/background.js` too.
+- It makes only two requests: "which store of the chain serves this address" and "search for a
+  product in it". Nothing else can be requested from the page.
+- If a request without a site tab fails, the extension retries it from a 5ka.ru or
+  perekrestok.ru tab: yours if it is open, or a background one that it closes after 10 minutes.
+- It does not bypass checks or captchas. If the site asks for a check, open it in Chrome and
+  pass it yourself.
+- Pyaterochka and Perekrestok also work from a phone: the app hands the search to the extension
+  in Chrome on the computer, so Chrome has to be running.
 
-## Карта и наличие
+## Map and stock
 
-- Под каждым товаром — адрес магазина, откуда цена, и расстояние до него. Адрес, как и под
-  карточкой сети, открывает точку в Яндекс Картах (на телефоне — в приложении). Если
-  координат нет (Пятёрочка), Карты ищут магазин по адресу.
-- У товаров Fix Price показан ближайший к вам магазин, где товар есть: адрес-ссылка на
-  карту, расстояние, сколько штук осталось и сколько ещё магазинов рядом.
+- Under every product: the address of the store the price comes from and the distance to it.
+  The address, like the one under a chain card, opens the location in Yandex Maps (the app on a
+  phone). If there are no coordinates (Pyaterochka), Maps searches for the store by address.
+- Fix Price items show the nearest store that has the item: an address link to the map, the
+  distance, how many pieces are left and how many more stores are nearby.
 
-## Корзина
+## Cart
 
-- «В корзину» под ценой товара кладёт его в корзину вместе с магазином, где его купить: тем,
-  откуда цена, а у Fix Price — ближайшим, где товар есть. «+» и «−» меняют количество; если
-  положить тот же товар из нового поиска, сохраняется цена из этого поиска.
-- 🧺 в шапке открывает корзину. Товары в ней собраны по магазинам, у каждого магазина — адрес,
-  расстояние от дома и сумма. Лавка (доставка) и сети с ценами сайта (ВкусВилл, Fix Price без
-  магазина) — в отдельном списке «Не в маршруте».
-- «Маршрут из дома по N магазинам и обратно» открывает Яндекс Карты (на телефоне — приложение)
-  с маршрутом пешком, на транспорте или на машине. Порядок — самый короткий круг из дома по
-  прямой; последним идёт магазин ближе к дому, чтобы меньше нести покупки. Кнопка
-  «Оптимизировать» в Картах переставит точки по настоящим дорогам. Если адрес дома не указан,
-  маршрут строится от того места, где вы сейчас.
-- Галочка у товара — «уже взял»; «Убрать отмеченные» убирает их из корзины. «Очистить корзину»
-  переспрашивает перед тем, как всё удалить.
-- Корзина одна на компьютере и телефоне: она хранится в приложении (`data/cart.json`), страница
-  перечитывает её, когда к ней возвращаешься. Цены в корзине — на момент, когда товар туда попал.
+- "Add to cart" under a product's price puts it in the cart together with the store to buy it
+  in: the one the price comes from, or, for Fix Price, the nearest one that has it in stock.
+  "+" and "−" change the quantity; adding the same item from a new search keeps the price from
+  that search.
+- 🧺 in the header opens the cart. Items are grouped by store; each store shows its address, the
+  distance from home and the subtotal. Lavka (delivery) and chains with website prices
+  (VkusVill, Fix Price without a store) go to a separate "Not on the route" list.
+- "Route from home through N stores and back" opens Yandex Maps (the app on a phone) with a
+  walking, transit or driving route. The order is the shortest straight-line loop from home;
+  the store closest to home comes last, so you carry the shopping less. The "Optimise" button
+  in Maps reorders the stops by real roads. Without a home address the route starts where you
+  are.
+- A tick on an item means "picked up"; "Remove ticked" removes those items. "Clear cart" asks
+  before deleting everything.
+- The cart is shared between the computer and the phone: it is stored by the app
+  (`data/cart.json`) and the page re-reads it when you come back to it. Cart prices are the ones
+  at the moment the item was added.
 
-## С телефона
+## From a phone
 
 ```bash
 npm run lan
 ```
 
-Приложение напечатает ссылки и QR-код, они же есть в настройках адреса на компьютере.
-Наведите на код камеру телефона или откройте ссылку. Ключ из ссылки один раз сохраняется в
-cookie, дальше хватит адреса без ключа.
+The app prints links and a QR code; they are also in the address settings on the computer.
+Point the phone camera at the code or open the link. The key from the link is saved to a cookie
+once; after that the address without the key is enough.
 
-- Дома, в той же Wi-Fi сети, больше ничего не нужно.
-- Откуда угодно — через [Tailscale](https://tailscale.com): поставьте его на компьютер и на
-  телефон под одним аккаунтом и включите. В настройках появится ссылка вида
-  `http://100.x.y.z:3030/?key=…`. Она работает и дома, и вне дома, пока на телефоне включён
-  Tailscale. Телефон связывается с компьютером напрямую и шифрованно, в интернет приложение
-  не выставлено.
-- Компьютер должен быть включён и не спать. Пока приложение для телефона работает и Mac на
-  зарядке, он сам не уснёт (экран гаснет как обычно). Закрытая крышка — другое дело: MacBook
-  засыпает всё равно, если к нему не подключён внешний монитор.
-- Магазины видят запросы с вашего домашнего адреса, как и без телефона, поэтому все сети
-  работают. Пятёрочку и Перекрёсток ищет расширение в Chrome на компьютере.
+- At home, on the same Wi-Fi, nothing else is needed.
+- From anywhere, via [Tailscale](https://tailscale.com): install it on the computer and the phone
+  under one account and turn it on. A link like `http://100.x.y.z:3030/?key=…` appears in
+  settings. It works both at home and away while Tailscale is on on the phone. The phone talks
+  to the computer directly and encrypted; the app is not exposed to the internet.
+- The computer has to be on and awake. While the phone app is running and the Mac is charging,
+  it does not go to sleep by itself (the screen turns off as usual). A closed lid is different:
+  a MacBook sleeps anyway unless an external display is connected.
+- Shops see requests from your home address, the same as without the phone, so every chain
+  works. Pyaterochka and Perekrestok are searched by the extension in Chrome on the computer.
 
-Без ключа приложение не откроется ни на одном другом устройстве. Ключ хранится в
-`data/access-key`. Чтобы сделать новый, удалите файл и перезапустите приложение. На самом
-компьютере ключ не нужен. Обычный `npm start` слушает только `127.0.0.1`, и с других
-устройств приложение не видно совсем.
+Without the key the app does not open on any other device. The key is stored in
+`data/access-key`; to make a new one, delete the file and restart the app. The computer itself
+never needs the key. A plain `npm start` listens on `127.0.0.1` only, so the app is not visible
+from other devices at all.
 
-### Чтобы приложение работало всегда
+### Keeping the app always on
 
 ```bash
 npm run background
 ```
 
-Приложение запустится в фоне, без окна терминала, и дальше будет запускаться само: при входе
-в систему и снова, если остановится. При первом запуске macOS покажет уведомление о фоновом
-объекте «node» — это оно.
+The app starts in the background, without a terminal window, and from then on starts by itself:
+at login and again if it stops. On first launch macOS shows a notification about a "node"
+background item — that is it.
 
-- После обновления приложения или переноса папки выполните `npm run background` ещё раз.
-- Ссылка и QR-код для телефона — в настройках на компьютере, журнал — `data/topshop.log`.
-- Остановить и убрать из автозапуска: `npm run background:stop`.
-- Для Пятёрочки и Перекрёстка на компьютере должен быть запущен Chrome, для телефона вне дома
-  — включён Tailscale.
+- After updating the app or moving its folder, run `npm run background` again.
+- The phone link and QR code are in settings on the computer; the log is `data/topshop.log`.
+- To stop it and remove it from autostart: `npm run background:stop`.
+- Pyaterochka and Perekrestok need Chrome running on the computer; a phone away from home needs
+  Tailscale on.
 
-## Как понимается запрос
+## How a query is understood
 
-Магазины ищут нечётко, поэтому приложение оставляет только товары, в названии которых есть
-каждое слово запроса. Слово засчитывается и в другом написании:
+Shops search fuzzily, so the app keeps only products whose name contains every word of the
+query. A word also counts when spelled differently:
 
-- латиницей и кириллицей: «кола» находит Coca-Cola и «Добрый Cola», «лейс» — Lay's,
-  «монстр» — Monster, а «cola» — «Черноголовка Кола». Бренд латиницей считается тем, что
-  искали, где бы он ни стоял в названии;
-- так, как пишут магазины: «газировка» — газированные напитки и лимонады, «минералка» —
-  минеральную воду, «курица» — цыплёнка-бройлера, «хлеб» — и батон, и багет, «жвачка» —
-  жевательную резинку;
-- «без сахара» — это и Zero, и «на стевии», и «с сахарозаменителем», а «кола зеро» найдёт
-  и «Кола без сахара». Так же понимаются «без лактозы», «без глютена», «без кофеина» и
-  «безалкогольное».
+- in Latin and Cyrillic: "кола" finds Coca-Cola and "Добрый Cola", "лейс" finds Lay's, "монстр"
+  finds Monster, and "cola" finds "Черноголовка Кола". A Latin brand counts as what you searched
+  for wherever it appears in the name;
+- the way shops write it: "fizzy drink" covers carbonated drinks and lemonades, "mineral" covers
+  mineral water, "chicken" covers broiler chicken, "bread" covers loaves and baguettes, "gum"
+  covers chewing gum;
+- "sugar-free" means Zero, "with stevia" and "with sweetener" too, and "cola zero" also finds
+  "sugar-free cola". "Lactose-free", "gluten-free", "caffeine-free" and "non-alcoholic" work the
+  same way.
 
-Если запрос набран латиницей и магазин ничего по нему не нашёл, приложение спрашивает его
-ещё раз по-русски: «moloko» — как «молоко», «vjkjrj» (набрано в английской раскладке) —
-тоже как «молоко». Об этом написано над списком товаров.
+If a query is typed in Latin and the shop found nothing, the app asks again in Russian:
+"moloko" as «молоко», and "vjkjrj" (typed in the English layout) as «молоко» too. A note above
+the product list says so.
 
-## Как выбирается «выгоднее всего»
+## How "best value" is chosen
 
-- Размер упаковки берётся из названия («900 мл», «4х80 г», «10 шт»), и цена пересчитывается
-  на 1 кг / 1 л / 1 шт. Килограммы и литры сравниваются между собой, штуки отдельно.
-- Крупно показана цена упаковки, цена за килограмм или литр — рядом.
-- Список по умолчанию отсортирован по цене упаковки, можно переключить на цену за кг / л / шт.
-  Карточка «дешевле всего» наверху и метка «дешевле всех» у сетей следуют выбранной сортировке.
-- «Расстояние: до 1 / 2 / 5 / 10 км» оставляет магазины не дальше этого от дома (по прямой).
-  У Fix Price считается ближайший магазин, где товар есть. Доставка (Лавка, Пятёрочка,
-  Перекрёсток) и цены по городу (ВкусВилл) остаются в списке.
-- «Только точные совпадения»: товар называется тем, что вы ищете. Для «молоко» это
-  «Молоко …», но не «Молочный коктейль» и не «Шоколад молочный». Слова латиницей считаются
-  маркой: по запросу «Monster» найдутся все товары Monster. Если точных совпадений нет
-  совсем, в сравнении участвуют все подходящие товары.
-- Особые виды (перепелиные яйца, детское, безлактозное, растительное) остаются в списке с
-  пометкой «вне сравнения», но не «побеждают» обычный товар, если вы не искали их сами.
-- Цены «по карте» учитываются (карты лояльности бесплатные) и помечены. Цена «от 2 шт»,
-  «3 по цене 2» и оптовые ступени METRO показаны метками: в сравнении участвует цена одной
-  упаковки.
-- Нажатие на карточку сети оставляет в списке только её товары, повторное нажатие
-  (или «все магазины» над списком) возвращает все сети.
+- The pack size is taken from the name ("900 ml", "4×80 g", "10 pcs") and the price is
+  converted per 1 kg / 1 l / 1 pc. Kilograms and litres are compared with each other, pieces
+  separately.
+- The pack price is shown large, the price per kilogram or litre next to it.
+- The list is sorted by pack price by default and can be switched to price per kg / l / pc. The
+  "cheapest" card at the top and the "cheapest of all" label on chains follow the chosen sort.
+- "Distance: up to 1 / 2 / 5 / 10 km" keeps stores within that straight-line distance from home.
+  For Fix Price it is the nearest store that has the item. Delivery (Lavka, Pyaterochka,
+  Perekrestok) and city-wide prices (VkusVill) stay in the list.
+- "Exact matches only": the product is called what you search for. For "milk" that is
+  "Milk …", but not "Milkshake" or "Milk chocolate". Latin words count as a brand: "Monster"
+  finds every Monster product. If there are no exact matches at all, every matching product
+  takes part in the comparison.
+- Special kinds (quail eggs, baby food, lactose-free, plant-based) stay in the list marked "not
+  compared", but do not "win" over a regular product unless you searched for them yourself.
+- Loyalty-card prices are counted (the cards are free) and marked. "From 2 pcs", "3 for 2" and
+  METRO bulk tiers are shown as labels; the comparison uses the price of a single pack.
+- Tapping a chain card leaves only its products in the list; tapping again (or "all stores"
+  above the list) brings all chains back.
 
-## Данные и приватность
+## Data and privacy
 
-- Адрес и выбранные магазины хранятся только в `data/settings.json` на этом компьютере.
-- Чтобы найти координаты адреса, введённый текст отправляется в OpenStreetMap (Nominatim).
-  Координаты адреса уходят сетям, чтобы найти ближайший магазин, как на их сайтах.
-- Корзина хранится в `data/cart.json` на этом компьютере. Для маршрута у Пятёрочки и
-  Перекрёстка, которые называют свой магазин только адресом, этот адрес (магазина, не ваш)
-  один раз ищется в OpenStreetMap. Ссылка на маршрут несёт координаты дома в Яндекс Карты —
-  только когда вы её открываете.
-- Запросы к магазинам идут с вашего компьютера, User-Agent честно называет приложение.
-  Результаты кешируются на 10 минут.
-- Если ВинЛаб ответит антибот-проверкой или Яндекс покажет капчу, приложение перестаёт
-  обращаться к этому сайту на 1–3 часа, а не повторяет запросы.
+- The address and selected stores are stored only in `data/settings.json` on this computer.
+- To find the address coordinates, the typed text is sent to OpenStreetMap (Nominatim). The
+  coordinates go to the chains to find the nearest store, as on their websites.
+- The cart is stored in `data/cart.json` on this computer. For the route, Pyaterochka and
+  Perekrestok name their store only by address, so that address (the store's, not yours) is
+  looked up in OpenStreetMap once. The route link carries your home coordinates to Yandex Maps —
+  only when you open it.
+- Requests to shops go from your computer, and the User-Agent honestly names the app. Results
+  are cached for 10 minutes.
+- If WineLab answers with an anti-bot check or Yandex shows a captcha, the app stops contacting
+  that site for 1–3 hours instead of retrying.
 
-## Устройство
+## Structure
 
 ```
-server.js            HTTP-сервер и API (/api/search, /api/search/store, /api/settings, /api/cart, …)
-src/stores/*.js      по модулю на сеть; index.js — список сетей и тех, где цен нет
-src/stores/x5.js     Пятёрочка и Перекрёсток: разбор того, что прислало расширение
-src/search.js        опрос сетей, фильтр релевантности, цена за единицу
-src/units.js         разбор «900 мл», «4х80 г», «10 шт»
-src/match.js         «точное совпадение», марки и особые виды товара
-src/context.js       адрес → ближайший магазин каждой сети
-src/access.js        доступ с телефона по ключу (Wi-Fi и Tailscale)
-src/spelling.js      латиница и кириллица: бренды, транслит, английская раскладка
-src/relay.js         поиски с телефона в Пятёрочке и Перекрёстке через расширение
-src/cart.js          корзина: data/cart.json, общая для компьютера и телефона
-src/geo.js           адрес ↔ координаты (OpenStreetMap), магазин по его адресу
-scripts/background.js  приложение в фоне (launchd): при входе в систему и после сбоя
-extension/           расширение для Chrome (Manifest V3)
-public/              интерфейс (HTML + JS без сборки)
-public/qr.js         QR-код ссылки для телефона
-public/trip.js       корзина по магазинам, порядок обхода и маршрут в Яндекс Картах
+server.js            HTTP server and API (/api/search, /api/search/store, /api/settings, /api/cart, …)
+src/stores/*.js      one module per chain; index.js lists the chains and those without prices
+src/stores/x5.js     Pyaterochka and Perekrestok: parsing what the extension sent
+src/search.js        querying the chains, relevance filter, unit price
+src/units.js         parsing "900 ml", "4×80 g", "10 pcs"
+src/match.js         "exact match", brands and special product kinds
+src/context.js       address → nearest store of every chain
+src/access.js        phone access by key (Wi-Fi and Tailscale)
+src/spelling.js      Latin and Cyrillic: brands, transliteration, English keyboard layout
+src/relay.js         phone searches in Pyaterochka and Perekrestok via the extension
+src/cart.js          cart: data/cart.json, shared by the computer and the phone
+src/geo.js           address ↔ coordinates (OpenStreetMap), store by its address
+scripts/background.js  background app (launchd): at login and after a crash
+extension/           Chrome extension (Manifest V3)
+public/              UI (HTML + JS, no build step)
+public/qr.js         QR code for the phone link
+public/trip.js       cart by store, visiting order and the Yandex Maps route
 test/                npm test
 ```
 
-Новая сеть — это файл в `src/stores/`, который экспортирует `id`, `name`, `color` и
-`search(query, ctx)`. Функция возвращает товары вида
-`{ id, name, price, oldPrice, url, image, inStock, size }`. По желанию модуль экспортирует:
-- `resolve(location, current)` — подобрать магазин по адресу; результат сохраняется в
-  `ctx.stores[id]`, а поля `address`, `lat`, `lon` дают ссылку на карту;
-- `isStale(current, location)` — пора ли подобрать магазин заново;
-- `shopLabel(ctx)` — подпись под карточкой сети;
-- `cacheKey(ctx)` — от чего зависят цены (например, номер магазина);
-- `annotate(items, ctx)` — дополнить найденные товары (так Fix Price проверяет наличие).
+A new chain is a file in `src/stores/` that exports `id`, `name`, `color` and
+`search(query, ctx)`. The function returns products shaped like
+`{ id, name, price, oldPrice, url, image, inStock, size }`. Optionally the module exports:
+- `resolve(location, current)` — pick a store by address; the result is saved to
+  `ctx.stores[id]`, and its `address`, `lat`, `lon` fields give a map link;
+- `isStale(current, location)` — whether it is time to pick the store again;
+- `shopLabel(ctx)` — the caption under the chain card;
+- `cacheKey(ctx)` — what the prices depend on (for example, the store number);
+- `annotate(items, ctx)` — enrich the found products (this is how Fix Price checks stock).
 
-Файл добавляется в `src/stores/index.js`.
+Then add the file to `src/stores/index.js`.
